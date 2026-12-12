@@ -16,6 +16,7 @@ interface Props {
   table: string;
   objectType: "table" | "view";
   onOpenQuery: (sql: string) => void;
+  onDesign: () => void;
 }
 
 interface ColumnInfo {
@@ -26,7 +27,7 @@ interface ColumnInfo {
   key: string;
 }
 
-export function TableTab({ conn, database, schema, table, objectType, onOpenQuery }: Props) {
+export function TableTab({ conn, database, schema, table, objectType, onOpenQuery, onDesign }: Props) {
   const d = conn.driver;
   const qualified = D.qualifiedName(d, database, schema, table);
   const sdb = D.sessionDb(d, database);
@@ -46,7 +47,9 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
   const [ddl, setDdl] = useState<string>("");
-  const [selectedRow, setSelectedRow] = useState<number | null>(null);
+  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  /** Bumped on every load so the grid clears its selection. */
+  const [loadSeq, setLoadSeq] = useState(0);
   const [inserting, setInserting] = useState(false);
 
   const columns: ColumnInfo[] = useMemo(() => {
@@ -80,7 +83,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
       const sql = D.selectPageSql(d, qualified, { limit: pageSize, offset: page * pageSize, where, orderBy });
       const r = await queryOne(conn.id, sdb, sql, pageSize);
       setData(r);
-      setSelectedRow(null);
+      setLoadSeq((n) => n + 1);
       setStatus(`${r.elapsedMs} ms`);
       queryOne(conn.id, sdb, D.countSql(qualified, where))
         .then((c) => setTotal(Number(c.rows[0]?.[0] ?? 0)))
@@ -150,16 +153,39 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     return ok;
   };
 
-  const deleteRow = async (r: number) => {
-    if (!data) return;
-    const sql = D.deleteSql(d, qualified, keyOf(data.rows[r]));
-    if (!(await ask(`Delete this row?\n\n${sql}`, { title: "Delete row", kind: "warning" }))) return;
-    if (await runChange(sql)) {
+  const deleteRows = async (list: number[]) => {
+    if (!data || !list.length) return;
+    const keys = list.map((r) => keyOf(data.rows[r]));
+    const one = D.deleteSql(d, qualified, keys[0]);
+    const msg =
+      list.length === 1
+        ? `Delete this row?\n\n${one}`
+        : `Delete ${list.length} rows from ${table}?\n\nThis cannot be undone.`;
+    if (!(await ask(msg, { title: list.length === 1 ? "Delete row" : "Delete rows", kind: "warning" }))) return;
+
+    // One DELETE per 100 rows: WHERE (pk = a) OR (pk = b) ...
+    let deleted = 0;
+    try {
+      for (let i = 0; i < keys.length; i += 100) {
+        const where = keys.slice(i, i + 100).map((k) => `(${D.whereKey(d, k)})`).join(" OR ");
+        const r = await queryOne(conn.id, sdb, `DELETE FROM ${qualified} WHERE ${where}`);
+        deleted += r.rowsAffected ?? 0;
+      }
       setError(null);
-      setData({ ...data, rows: data.rows.filter((_, i) => i !== r) });
-      setTotal((t) => (t === null ? t : t - 1));
-      setSelectedRow(null);
+    } catch (e) {
+      setError(errorText(e));
     }
+    if (deleted) {
+      const gone = new Set(list);
+      setData({ ...data, rows: data.rows.filter((_, i) => !gone.has(i)) });
+      setTotal((t) => (t === null ? t : Math.max(0, t - deleted)));
+      setLoadSeq((n) => n + 1);
+    }
+    setStatus(
+      deleted === list.length
+        ? `Deleted ${deleted} row${deleted === 1 ? "" : "s"}`
+        : `Deleted ${deleted} of ${list.length} rows — refresh to see the current data`,
+    );
   };
 
   const applyFs = (next: FilterSortState) => {
@@ -197,6 +223,11 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
         ))}
         <div className="spacer" />
         <span className="muted small">{qualified}</span>
+        {objectType === "table" && (
+          <button className="btn small design-btn" onClick={onDesign} title="Change fields, types, keys and indexes">
+            ✎ Design table
+          </button>
+        )}
       </div>
 
       {view === "data" && (
@@ -208,10 +239,11 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                 <button className="btn" onClick={() => setInserting(true)} disabled={!columns.length}>＋ Add row</button>
                 <button
                   className="btn"
-                  onClick={() => selectedRow !== null && deleteRow(selectedRow)}
-                  disabled={!editable || selectedRow === null}
+                  onClick={() => deleteRows(selectedRows)}
+                  disabled={!editable || selectedRows.length === 0}
+                  title="Delete the selected rows (Shift+Del)"
                 >
-                  − Delete row
+                  − Delete {selectedRows.length > 1 ? `${selectedRows.length} rows` : "row"}
                 </button>
               </>
             )}
@@ -238,7 +270,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                 rows={data.rows}
                 rowNumberOffset={from}
                 onCommitEdit={editable ? commitEdit : undefined}
-                onDeleteRow={editable ? deleteRow : undefined}
+                onDeleteRows={editable ? deleteRows : undefined}
                 sort={headerSort}
                 onSort={toggleSort}
                 cellMenuItems={(r, c) => [
@@ -246,7 +278,8 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                   { label: "Filter: not this value", onClick: () => filterBy(r, c, "<>") },
                   ...(activeCount(fs) ? [{ label: "Clear filter & sort", onClick: () => applyFs(emptyFilterSort()) }] : []),
                 ]}
-                onSelectRow={setSelectedRow}
+                onSelectionChange={setSelectedRows}
+                resetKey={loadSeq}
               />
             ) : null}
           </div>

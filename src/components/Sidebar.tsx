@@ -24,10 +24,15 @@ interface Props {
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onOpenTable: (c: ConnectionConfig, db: string, obj: DbObject) => void;
+  /** `table` null = design a new table. */
+  onDesignTable: (c: ConnectionConfig, db: string, schema: string | null, table: string | null) => void;
   onNewQuery: (c: ConnectionConfig, db?: string, sql?: string) => void;
   onExecuteFile: (c: ConnectionConfig, db: string | undefined, refresh: Refresh) => void;
   onDump: (c: ConnectionConfig, db: string, objects: DbObject[], all: DbObject[]) => void;
   onCopyTable: (c: ConnectionConfig, db: string, obj: DbObject) => void;
+  /** `created` is called with the new database's name once it exists. */
+  onCreateDatabase: (c: ConnectionConfig, created: (name: string) => void) => void;
+  onDropDatabase: (c: ConnectionConfig, db: string, dropped: () => void) => void;
 }
 
 const COLLAPSED_KEY = "everysql.collapsedFolders";
@@ -144,6 +149,13 @@ export function Sidebar(props: Props) {
     loadDbs(c);
   };
 
+  /** Reload the database list and select the new one. */
+  const afterCreate = async (c: ConnectionConfig, name: string) => {
+    await loadDbs(c);
+    toggle(`c:${c.id}`, true);
+    setSelected(`d:${c.id}:${name}`);
+  };
+
   // ---------- folders ----------
 
   const newFolder = (parent: string) =>
@@ -218,7 +230,23 @@ export function Sidebar(props: Props) {
       const open = !expanded.has(gkey + ":closed");
       return (
         <div key={gkey}>
-          <Row depth={depth} icon={open ? "▾" : "▸"} label={label} count={items.length} muted onClick={() => toggle(gkey + ":closed")} />
+          <Row
+            depth={depth}
+            icon={open ? "▾" : "▸"}
+            label={label}
+            count={items.length}
+            muted
+            onClick={() => toggle(gkey + ":closed")}
+            onContextMenu={
+              label === "Tables"
+                ? (e) =>
+                    menu.open(e, [
+                      { label: "New table…", onClick: () => props.onDesignTable(c, db, schema, null) },
+                      { label: "Refresh", onClick: refresh },
+                    ])
+                : undefined
+            }
+          />
           {open &&
             items.map((o) => {
               const key = `t:${c.id}:${db}:${o.schema ?? ""}:${o.name}`;
@@ -236,6 +264,7 @@ export function Sidebar(props: Props) {
                   onContextMenu={(e) =>
                     menu.open(e, [
                       { label: "Open", onClick: () => onOpenTable(c, db, o) },
+                      ...(o.type === "table" ? [{ label: "Design table", onClick: () => props.onDesignTable(c, db, o.schema, o.name) }] : []),
                       { label: "Query this " + o.type, onClick: () => onNewQuery(c, db, sql) },
                       { separator: true },
                       { label: "Dump SQL file…", onClick: () => props.onDump(c, db, [o], list) },
@@ -282,6 +311,9 @@ export function Sidebar(props: Props) {
           onContextMenu={(e) =>
             menu.open(e, [
               { label: "New query", onClick: () => onNewQuery(c) },
+              ...(c.driver !== "sqlite"
+                ? [{ label: c.driver === "oracle" ? "New schema…" : "New database…", onClick: () => props.onCreateDatabase(c, (name) => afterCreate(c, name)) }]
+                : []),
               { label: "Execute SQL file…", onClick: () => props.onExecuteFile(c, undefined, () => refreshConnection(c)) },
               { label: "Refresh", onClick: () => refreshConnection(c) },
               { label: "Disconnect", onClick: () => disconnect(c), disabled: !dbl?.data },
@@ -322,10 +354,29 @@ export function Sidebar(props: Props) {
                   onContextMenu={(e) =>
                     menu.open(e, [
                       { label: "New query", onClick: () => onNewQuery(c, db) },
+                      {
+                        label: "New table…",
+                        onClick: () => props.onDesignTable(c, db, hasSchemas(c.driver) ? (c.driver === "mssql" ? "dbo" : "public") : null, null),
+                      },
                       { label: "Execute SQL file…", onClick: () => props.onExecuteFile(c, db, refresh) },
                       { label: "Dump SQL file…", onClick: () => withObjects((list) => props.onDump(c, db, list, list)) },
                       { separator: true },
                       { label: "Refresh", onClick: refresh },
+                      ...(c.driver !== "sqlite"
+                        ? [
+                            { separator: true },
+                            {
+                              label: c.driver === "oracle" ? "Drop schema…" : "Drop database…",
+                              danger: true,
+                              onClick: () =>
+                                props.onDropDatabase(c, db, () => {
+                                  setObjs((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== `${c.id}:${db}`)));
+                                  setExpanded((s) => new Set([...s].filter((k) => !k.startsWith(`d:${c.id}:${db}`) && !k.includes(`:${c.id}:${db}:`))));
+                                  loadDbs(c);
+                                }),
+                            },
+                          ]
+                        : []),
                     ])
                   }
                 />
@@ -352,6 +403,7 @@ export function Sidebar(props: Props) {
                               onContextMenu={(e) =>
                                 menu.open(e, [
                                   { label: "New query", onClick: () => onNewQuery(c, db) },
+                                  { label: "New table…", onClick: () => props.onDesignTable(c, db, schema, null) },
                                   {
                                     label: "Dump SQL file…",
                                     onClick: () => props.onDump(c, db, ol.data!.filter((o) => o.schema === schema), ol.data!),

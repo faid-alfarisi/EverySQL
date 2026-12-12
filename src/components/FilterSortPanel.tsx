@@ -195,16 +195,18 @@ export function FilterSortPanel({
     <div className="fs-panel" onKeyDown={onEnter}>
       <div className="fs-section">
         <div className="fs-head">
-          <b>Filter</b>
+          <span className="fs-title">Filter</span>
           {draft.mode === "builder" && draft.rules.length > 1 && (
             <select value={draft.match} onChange={(e) => set({ match: e.target.value as "AND" | "OR" })} className="small-select">
-              <option value="AND">match all (AND)</option>
-              <option value="OR">match any (OR)</option>
+              <option value="AND">Match all (AND)</option>
+              <option value="OR">Match any (OR)</option>
             </select>
           )}
           <div className="spacer" />
-          <label className="radio"><input type="radio" checked={draft.mode === "builder"} onChange={() => switchMode("builder")} /> Builder</label>
-          <label className="radio"><input type="radio" checked={draft.mode === "text"} onChange={() => switchMode("text")} /> Text</label>
+          <div className="segmented" role="radiogroup" aria-label="Filter mode">
+            <button className={draft.mode === "builder" ? "active" : ""} onClick={() => switchMode("builder")}>Builder</button>
+            <button className={draft.mode === "text" ? "active" : ""} onClick={() => switchMode("text")}>Text</button>
+          </div>
         </div>
 
         {draft.mode === "builder" ? (
@@ -235,8 +237,8 @@ export function FilterSortPanel({
                 <button className="btn small ghost" onClick={() => set({ rules: draft.rules.filter((x) => x.id !== r.id) })} title="Remove">✕</button>
               </div>
             ))}
-            <button className="btn small" onClick={() => set({ rules: [...draft.rules, newRule(columns[0] ?? "")] })} disabled={!columns.length}>
-              ＋ Condition
+            <button className="btn small add" onClick={() => set({ rules: [...draft.rules, newRule(columns[0] ?? "")] })} disabled={!columns.length}>
+              ＋ Add condition
             </button>
           </div>
         ) : (
@@ -254,7 +256,7 @@ export function FilterSortPanel({
       </div>
 
       <div className="fs-section">
-        <div className="fs-head"><b>Sort by</b></div>
+        <div className="fs-head"><span className="fs-title">Sort by</span></div>
         {draft.mode === "builder" ? (
           <div className="fs-sorts">
             {draft.sorts.map((s, i) => (
@@ -269,14 +271,14 @@ export function FilterSortPanel({
               </div>
             ))}
             <button
-              className="btn small"
+              className="btn small add"
               disabled={!columns.length}
               onClick={() => {
                 const unused = columns.find((c) => !draft.sorts.some((s) => s.column === c)) ?? columns[0];
                 set({ sorts: [...draft.sorts, { column: unused, desc: false }] });
               }}
             >
-              ＋ Sort
+              ＋ Add sort
             </button>
           </div>
         ) : (
@@ -299,7 +301,7 @@ export function FilterSortPanel({
         >
           Clear
         </button>
-        <span className="muted small">Enter applies</span>
+        <span className="muted small">or press Enter</span>
       </div>
     </div>
   );

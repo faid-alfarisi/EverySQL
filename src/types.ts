@@ -61,4 +61,15 @@ export type Tab =
       schema: string | null;
       table: string;
       objectType: "table" | "view";
+    }
+  | {
+      id: string;
+      kind: "design";
+      title: string;
+      connId: string;
+      database: string;
+      schema: string | null;
+      /** null while designing a table that doesn't exist yet. */
+      table: string | null;
+      dirty?: boolean;
     };

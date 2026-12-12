@@ -4,9 +4,11 @@ import type { ConnectionConfig, DbObject, Tab } from "./types";
 import { api, errorText } from "./api";
 import { Sidebar, type Refresh } from "./components/Sidebar";
 import { CopyTableDialog, DumpDialog, ExecuteFileDialog } from "./components/ToolDialogs";
+import { CreateDatabaseDialog, DropDatabaseDialog } from "./components/CreateDatabaseDialog";
 import { ConnectionDialog, emptyConnection } from "./components/ConnectionDialog";
 import { QueryTab } from "./components/QueryTab";
 import { TableTab } from "./components/TableTab";
+import { DesignTab } from "./components/DesignTab";
 import { driverInfo } from "./dialect";
 import "./styles.css";
 
@@ -92,7 +94,21 @@ export default function App() {
     });
   };
 
-  const closeTab = (id: string) => {
+  /** Opens the table designer; `table` null designs a new table. */
+  const openDesign = (c: ConnectionConfig, database: string, schema: string | null, table: string | null) => {
+    if (table !== null) {
+      const existing = tabs.find((t) => t.kind === "design" && t.connId === c.id && t.database === database && t.schema === schema && t.table === table);
+      if (existing) return setActiveId(existing.id);
+    }
+    addTab({ id: newId(), kind: "design", title: table ?? "New table", connId: c.id, database, schema, table });
+  };
+
+  const closeTab = async (id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (tab?.kind === "design" && tab.dirty) {
+      const ok = await ask(`“${tab.title}” has unsaved design changes. Close it and discard them?`, { title: "Unsaved changes", kind: "warning" });
+      if (!ok) return;
+    }
     setTabs((ts) => {
       const i = ts.findIndex((t) => t.id === id);
       const next = ts.filter((t) => t.id !== id);
@@ -162,10 +178,38 @@ export default function App() {
             onExecuteFile={executeFile}
             onDump={dump}
             onCopyTable={copyTable}
+            onDropDatabase={(c, db, dropped) =>
+              setTool(
+                <DropDatabaseDialog
+                  conn={c}
+                  database={db}
+                  onClose={closeTool}
+                  onDropped={() => {
+                    closeTool();
+                    // Table tabs of a dropped database can't work any more.
+                    setTabs((ts) => ts.filter((t) => !(t.kind === "table" && t.connId === c.id && t.database === db)));
+                    dropped();
+                  }}
+                />,
+              )
+            }
+            onCreateDatabase={(c, created) =>
+              setTool(
+                <CreateDatabaseDialog
+                  conn={c}
+                  onClose={closeTool}
+                  onCreated={(name) => {
+                    closeTool();
+                    created(name);
+                  }}
+                />,
+              )
+            }
             onNewConnection={(folder) => setDialog({ ...emptyConnection(), folder })}
             onEdit={(c) => setDialog(c)}
             onDelete={deleteConnection}
             onOpenTable={openTable}
+            onDesignTable={openDesign}
             onNewQuery={newQuery}
           />
         </div>
@@ -189,9 +233,13 @@ export default function App() {
                     title={t.title}
                   >
                     <span className="tab-icon" style={{ color: conn ? driverInfo(conn.driver).color : undefined }}>
-                      {t.kind === "query" ? "⌨" : t.objectType === "view" ? "◫" : "▦"}
+                      {t.kind === "query" ? "⌨" : t.kind === "design" ? "✎" : t.objectType === "view" ? "◫" : "▦"}
                     </span>
-                    <span className="tab-title">{t.title}</span>
+                    <span className="tab-title">
+                      {t.kind === "design" && t.dirty ? "• " : ""}
+                      {t.title}
+                      {t.kind === "design" && <span className="muted"> (design)</span>}
+                    </span>
                     <button
                       className="tab-close"
                       onMouseDown={(e) => e.stopPropagation()}
@@ -219,6 +267,27 @@ export default function App() {
                     filePath={t.filePath}
                     onTitle={(title) => setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, title } : x)))}
                   />
+                ) : t.kind === "design" ? (
+                  (() => {
+                    const conn = connections.find((c) => c.id === t.connId);
+                    return conn ? (
+                      <DesignTab
+                        conn={conn}
+                        database={t.database}
+                        schema={t.schema}
+                        table={t.table}
+                        active={t.id === activeId}
+                        onDirty={(dirty) => setTabs((ts) => ts.map((x) => (x.id === t.id && x.kind === "design" && x.dirty !== dirty ? { ...x, dirty } : x)))}
+                        onSaved={(name) => {
+                          setTabs((ts) =>
+                            ts.map((x) => (x.id === t.id && x.kind === "design" ? { ...x, table: name, title: name } : x)),
+                          );
+                          setRefreshSignal((s) => ({ connId: conn.id, db: t.database, n: (s?.n ?? 0) + 1 }));
+                        }}
+                        onOpenQuery={(sql) => newQuery(conn, t.database, sql)}
+                      />
+                    ) : null;
+                  })()
                 ) : (
                   (() => {
                     const conn = connections.find((c) => c.id === t.connId);
@@ -230,6 +299,7 @@ export default function App() {
                         table={t.table}
                         objectType={t.objectType}
                         onOpenQuery={(sql) => newQuery(conn, t.database, sql)}
+                        onDesign={() => openDesign(conn, t.database, t.schema, t.table)}
                       />
                     ) : null;
                   })()

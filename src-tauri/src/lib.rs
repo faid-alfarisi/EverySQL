@@ -77,6 +77,15 @@ async fn disconnect(state: tauri::State<'_, AppState>, id: String) -> DbResult<(
     Ok(())
 }
 
+/// Closes this app's own sessions that sit on `database` (and the default
+/// session, which may too), so the database can be dropped.
+#[tauri::command]
+async fn close_database_sessions(state: tauri::State<'_, AppState>, id: String, database: String) -> DbResult<()> {
+    let keys = [session_key(&id, Some(&database)), session_key(&id, None)];
+    state.sessions.lock().await.retain(|k, _| !keys.contains(k));
+    Ok(())
+}
+
 async fn drop_sessions(state: &AppState, id: &str) {
     let prefix = format!("{id}\u{1}");
     state.sessions.lock().await.retain(|k, _| !k.starts_with(&prefix));
@@ -261,6 +270,7 @@ pub fn run() {
             delete_connection,
             test_connection,
             disconnect,
+            close_database_sessions,
             execute,
             read_text_file,
             write_text_file,
