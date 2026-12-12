@@ -1,0 +1,53 @@
+export type Driver = "mysql" | "mariadb" | "postgres" | "mssql" | "oracle" | "sqlite";
+
+export interface ConnectionConfig {
+  id: string;
+  name: string;
+  driver: Driver;
+  host: string;
+  port: number;
+  user: string;
+  /** Only sent when the user typed one; `""` clears the saved password. */
+  password?: string;
+  database: string;
+  file: string;
+  ssl: boolean;
+  color: string;
+}
+
+export interface QueryResult {
+  sql: string;
+  columns: string[];
+  rows: (string | null)[][];
+  rowsAffected: number | null;
+  truncated: boolean;
+  elapsedMs: number;
+  error: string | null;
+}
+
+export interface DbObject {
+  schema: string | null;
+  name: string;
+  type: "table" | "view";
+}
+
+export type Tab =
+  | {
+      id: string;
+      kind: "query";
+      title: string;
+      connId?: string;
+      database?: string;
+      initialSql?: string;
+      filePath?: string;
+    }
+  | {
+      id: string;
+      kind: "table";
+      title: string;
+      connId: string;
+      database: string;
+      schema: string | null;
+      table: string;
+      objectType: "table" | "view";
+    };

@@ -1,0 +1,236 @@
+import { useEffect, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
+import type { ConnectionConfig, DbObject, Tab } from "./types";
+import { api, errorText } from "./api";
+import { Sidebar } from "./components/Sidebar";
+import { ConnectionDialog, emptyConnection } from "./components/ConnectionDialog";
+import { QueryTab } from "./components/QueryTab";
+import { TableTab } from "./components/TableTab";
+import { driverInfo } from "./dialect";
+import "./styles.css";
+
+let tabSeq = 0;
+const newId = () => `tab${++tabSeq}`;
+
+export default function App() {
+  const [connections, setConnections] = useState<ConnectionConfig[]>([]);
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ConnectionConfig | null>(null);
+  const [sidebarW, setSidebarW] = useState(260);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const reload = () =>
+    api
+      .listConnections()
+      .then(setConnections)
+      .catch((e) => setLoadError(errorText(e)));
+
+  useEffect(() => {
+    reload();
+  }, []);
+
+  const addTab = (tab: Tab) => {
+    setTabs((t) => [...t, tab]);
+    setActiveId(tab.id);
+  };
+
+  const newQuery = (c?: ConnectionConfig, database?: string, sql?: string) => {
+    const n = tabs.filter((t) => t.kind === "query").length + 1;
+    addTab({
+      id: newId(),
+      kind: "query",
+      title: c ? `${database ?? c.name} · Query ${n}` : `Query ${n}`,
+      connId: c?.id ?? connections[0]?.id,
+      database,
+      initialSql: sql,
+    });
+  };
+
+  const openTable = (c: ConnectionConfig, database: string, o: DbObject) => {
+    const existing = tabs.find(
+      (t) => t.kind === "table" && t.connId === c.id && t.database === database && t.schema === o.schema && t.table === o.name,
+    );
+    if (existing) return setActiveId(existing.id);
+    addTab({
+      id: newId(),
+      kind: "table",
+      title: o.name,
+      connId: c.id,
+      database,
+      schema: o.schema,
+      table: o.name,
+      objectType: o.type,
+    });
+  };
+
+  const closeTab = (id: string) => {
+    setTabs((ts) => {
+      const i = ts.findIndex((t) => t.id === id);
+      const next = ts.filter((t) => t.id !== id);
+      if (id === activeId) setActiveId(next[Math.min(i, next.length - 1)]?.id ?? null);
+      return next;
+    });
+  };
+
+  const deleteConnection = async (c: ConnectionConfig) => {
+    if (!(await ask(`Delete the connection "${c.name}"? The database itself is not touched.`, { title: "Delete connection", kind: "warning" }))) return;
+    await api.deleteConnection(c.id);
+    setTabs((ts) => ts.filter((t) => t.kind !== "table" || t.connId !== c.id));
+    reload();
+  };
+
+  // Global shortcuts.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        newQuery(connections.find((c) => c.id === (tabs.find((t) => t.id === activeId)?.connId)));
+      } else if (mod && e.key.toLowerCase() === "w" && activeId) {
+        e.preventDefault();
+        closeTab(activeId);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const onMove = (ev: MouseEvent) => setSidebarW(Math.max(180, Math.min(600, ev.clientX)));
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">◆</span> EverySQL
+        </div>
+        <button className="btn" onClick={() => setDialog(emptyConnection())}>＋ Connection</button>
+        <button className="btn" onClick={() => newQuery()} title="New query (Ctrl+T)">New query</button>
+        <div className="spacer" />
+        {loadError && <span className="error-text small">{loadError}</span>}
+      </header>
+
+      <div className="main">
+        <div style={{ width: sidebarW }} className="sidebar-wrap">
+          <Sidebar
+            connections={connections}
+            onNewConnection={() => setDialog(emptyConnection())}
+            onEdit={(c) => setDialog(c)}
+            onDelete={deleteConnection}
+            onOpenTable={openTable}
+            onNewQuery={newQuery}
+          />
+        </div>
+        <div className="vsplitter" onMouseDown={startResize} />
+
+        <div className="workspace">
+          {tabs.length > 0 && (
+            <div className="tabbar">
+              {tabs.map((t) => {
+                const conn = connections.find((c) => c.id === t.connId);
+                return (
+                  <div
+                    key={t.id}
+                    className={"tab" + (t.id === activeId ? " active" : "")}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        closeTab(t.id);
+                      } else setActiveId(t.id);
+                    }}
+                    title={t.title}
+                  >
+                    <span className="tab-icon" style={{ color: conn ? driverInfo(conn.driver).color : undefined }}>
+                      {t.kind === "query" ? "⌨" : t.objectType === "view" ? "◫" : "▦"}
+                    </span>
+                    <span className="tab-title">{t.title}</span>
+                    <button
+                      className="tab-close"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => closeTab(t.id)}
+                      title="Close (Ctrl+W)"
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="tab-content">
+            {tabs.length === 0 && <Welcome hasConnections={connections.length > 0} onNew={() => setDialog(emptyConnection())} onQuery={() => newQuery()} />}
+            {tabs.map((t) => (
+              <div key={t.id} className="tab-pane" style={{ display: t.id === activeId ? "flex" : "none" }}>
+                {t.kind === "query" ? (
+                  <QueryTab
+                    connections={connections}
+                    connId={t.connId}
+                    database={t.database}
+                    initialSql={t.initialSql}
+                    filePath={t.filePath}
+                    onTitle={(title) => setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, title } : x)))}
+                  />
+                ) : (
+                  (() => {
+                    const conn = connections.find((c) => c.id === t.connId);
+                    return conn ? (
+                      <TableTab
+                        conn={conn}
+                        database={t.database}
+                        schema={t.schema}
+                        table={t.table}
+                        objectType={t.objectType}
+                        onOpenQuery={(sql) => newQuery(conn, t.database, sql)}
+                      />
+                    ) : null;
+                  })()
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {dialog && (
+        <ConnectionDialog
+          initial={dialog}
+          onClose={() => setDialog(null)}
+          onSaved={() => {
+            setDialog(null);
+            reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Welcome({ hasConnections, onNew, onQuery }: { hasConnections: boolean; onNew: () => void; onQuery: () => void }) {
+  return (
+    <div className="welcome">
+      <div className="welcome-logo">◆</div>
+      <h1>EverySQL</h1>
+      <p className="muted">MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite</p>
+      <div className="welcome-actions">
+        <button className="btn primary" onClick={onNew}>＋ New connection</button>
+        {hasConnections && <button className="btn" onClick={onQuery}>New query</button>}
+      </div>
+      <ul className="shortcuts muted small">
+        <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> run query (or selection)</li>
+        <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> run as one statement</li>
+        <li><kbd>Ctrl</kbd>+<kbd>T</kbd> new query · <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab</li>
+        <li>Double-click a table to browse and edit its data</li>
+      </ul>
+    </div>
+  );
+}
