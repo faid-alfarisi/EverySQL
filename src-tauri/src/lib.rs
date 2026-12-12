@@ -4,15 +4,20 @@ mod split;
 
 use config::ConfigStore;
 use db::{ConnectionConfig, DbResult, QueryResult, Session};
+use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::Manager;
+use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
 
 struct AppState {
     store: ConfigStore,
     /// Open sessions keyed by "connection id \u{1} database".
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Set by `cancel_file` to stop a running `execute_file`.
+    cancel: AtomicBool,
 }
 
 fn session_key(id: &str, database: Option<&str>) -> String {
@@ -104,6 +109,130 @@ async fn execute(
 }
 
 #[tauri::command]
+fn store_info(state: tauri::State<'_, AppState>) -> config::StoreInfo {
+    state.store.info()
+}
+
+#[tauri::command]
+fn set_folder(state: tauri::State<'_, AppState>, ids: Vec<String>, folder: String) -> DbResult<()> {
+    state.store.set_folder(&ids, folder.trim().trim_matches('/'))
+}
+
+#[tauri::command]
+fn list_folders(state: tauri::State<'_, AppState>) -> Vec<String> {
+    state.store.folders()
+}
+
+#[tauri::command]
+fn create_folder(state: tauri::State<'_, AppState>, path: String) -> DbResult<()> {
+    state.store.create_folder(path.trim().trim_matches('/'))
+}
+
+#[tauri::command]
+fn delete_folder(state: tauri::State<'_, AppState>, path: String) -> DbResult<()> {
+    state.store.delete_folder(&path)
+}
+
+#[tauri::command]
+fn rename_folder(state: tauri::State<'_, AppState>, from: String, to: String) -> DbResult<()> {
+    state.store.rename_folder(&from, to.trim().trim_matches('/'))
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct FileProgress {
+    done: usize,
+    total: usize,
+    failed: usize,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct FileError {
+    index: usize,
+    sql: String,
+    error: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileSummary {
+    total: usize,
+    executed: usize,
+    failed: usize,
+    cancelled: bool,
+    errors: Vec<FileError>,
+    elapsed_ms: u64,
+}
+
+/// Runs a .sql file statement by statement, emitting `sqlfile-progress` events.
+#[tauri::command]
+async fn execute_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    database: Option<String>,
+    path: String,
+    continue_on_error: bool,
+) -> DbResult<FileSummary> {
+    let started = Instant::now();
+    let bytes = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let driver = state.store.get(&id)?.driver()?;
+    let statements = split::split_statements(text, driver);
+    drop(bytes);
+
+    let database = database.filter(|d| !d.is_empty());
+    let session = state.session(&id, database.as_deref()).await?;
+    state.cancel.store(false, Ordering::SeqCst);
+
+    let total = statements.len();
+    let mut summary = FileSummary { total, executed: 0, failed: 0, cancelled: false, errors: vec![], elapsed_ms: 0 };
+    let mut last_emit = Instant::now();
+    for (i, sql) in statements.into_iter().enumerate() {
+        if state.cancel.load(Ordering::SeqCst) {
+            summary.cancelled = true;
+            break;
+        }
+        let r = session.execute_all(vec![sql], 1).await;
+        summary.executed += 1;
+        if let Some(e) = r.into_iter().find_map(|r| r.error.map(|e| (r.sql, e))) {
+            summary.failed += 1;
+            if summary.errors.len() < 200 {
+                let snippet: String = e.0.chars().take(400).collect();
+                summary.errors.push(FileError { index: i + 1, sql: snippet, error: e.1 });
+            }
+            if !continue_on_error {
+                break;
+            }
+        }
+        if last_emit.elapsed() > Duration::from_millis(150) {
+            last_emit = Instant::now();
+            let _ = app.emit("sqlfile-progress", FileProgress { done: i + 1, total, failed: summary.failed });
+        }
+    }
+    summary.elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(summary)
+}
+
+#[tauri::command]
+fn cancel_file(state: tauri::State<'_, AppState>) {
+    state.cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn append_text_file(path: String, contents: String) -> DbResult<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    f.write_all(contents.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn read_text_file(path: String) -> DbResult<String> {
     std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
@@ -122,6 +251,7 @@ pub fn run() {
             app.manage(AppState {
                 store: ConfigStore::new(dir),
                 sessions: Mutex::new(HashMap::new()),
+                cancel: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -134,6 +264,15 @@ pub fn run() {
             execute,
             read_text_file,
             write_text_file,
+            append_text_file,
+            store_info,
+            set_folder,
+            rename_folder,
+            list_folders,
+            create_folder,
+            delete_folder,
+            execute_file,
+            cancel_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running EverySQL");

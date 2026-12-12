@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectionConfig, DbObject } from "../types";
 import { api, errorText, listDatabases, listObjects } from "../api";
 import { driverInfo, hasSchemas, qualifiedName, selectPageSql } from "../dialect";
 import { useContextMenu } from "./ContextMenu";
+import { PromptDialog } from "./PromptDialog";
 
 interface Load<T> {
   loading?: boolean;
@@ -10,22 +11,55 @@ interface Load<T> {
   error?: string;
 }
 
+/** Called after an action that changes a database's objects, to reload them. */
+export type Refresh = () => void;
+
 interface Props {
   connections: ConnectionConfig[];
-  onNewConnection: () => void;
+  folders: string[];
+  /** Reload a database's objects if it is loaded (after a copy into it). */
+  refreshSignal?: { connId: string; db: string; n: number } | null;
+  onChanged: () => void;
+  onNewConnection: (folder: string) => void;
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onOpenTable: (c: ConnectionConfig, db: string, obj: DbObject) => void;
   onNewQuery: (c: ConnectionConfig, db?: string, sql?: string) => void;
+  onExecuteFile: (c: ConnectionConfig, db: string | undefined, refresh: Refresh) => void;
+  onDump: (c: ConnectionConfig, db: string, objects: DbObject[], all: DbObject[]) => void;
+  onCopyTable: (c: ConnectionConfig, db: string, obj: DbObject) => void;
 }
 
-export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpenTable, onNewQuery }: Props) {
+const COLLAPSED_KEY = "everysql.collapsedFolders";
+const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+type Prompt = { title: string; label: string; initial?: string; hint?: string; suggestions?: string[]; ok: (v: string) => void };
+
+export function Sidebar(props: Props) {
+  const { connections, folders, onChanged, onEdit, onDelete, onOpenTable, onNewQuery } = props;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]"));
+    } catch {
+      return new Set();
+    }
+  });
   const [dbs, setDbs] = useState<Record<string, Load<string[]>>>({});
   const [objs, setObjs] = useState<Record<string, Load<DbObject[]>>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
   const menu = useContextMenu();
+
+  useEffect(() => {
+    const sig = props.refreshSignal;
+    if (!sig) return;
+    const c = connections.find((x) => x.id === sig.connId);
+    if (c && objs[`${c.id}:${sig.db}`]) loadObjs(c, sig.db);
+  }, [props.refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (key: string, open?: boolean) =>
     setExpanded((s) => {
@@ -36,16 +70,28 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
       return n;
     });
 
+  const toggleFolder = (path: string) =>
+    setCollapsed((s) => {
+      const n = new Set(s);
+      if (n.has(path)) n.delete(path);
+      else n.add(path);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...n]));
+      return n;
+    });
+
+  const run = (p: Promise<unknown>) =>
+    p.then(onChanged).catch((e) => alert(errorText(e)));
+
+  // ---------- loading ----------
+
   const loadDbs = async (c: ConnectionConfig) => {
     setDbs((m) => ({ ...m, [c.id]: { loading: true } }));
     try {
       const list = await listDatabases(c.id, c.driver);
       setDbs((m) => ({ ...m, [c.id]: { data: list } }));
-      // Open the obvious database right away.
-      const auto = c.driver === "sqlite" && list.length === 1 ? list[0] : list.length === 1 ? list[0] : null;
-      if (auto) {
-        toggle(`d:${c.id}:${auto}`, true);
-        loadObjs(c, auto);
+      if (list.length === 1) {
+        toggle(`d:${c.id}:${list[0]}`, true);
+        loadObjs(c, list[0]);
       }
     } catch (e) {
       setDbs((m) => ({ ...m, [c.id]: { error: errorText(e) } }));
@@ -98,6 +144,65 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
     loadDbs(c);
   };
 
+  // ---------- folders ----------
+
+  const newFolder = (parent: string) =>
+    setPrompt({
+      title: "New folder",
+      label: parent ? `Folder name (inside “${parent}”)` : "Folder name",
+      hint: "Use / to nest, e.g. Clients/Acme",
+      ok: (name) => name && run(api.createFolder(parent ? `${parent}/${name}` : name)),
+    });
+
+  const renameFolder = (path: string) =>
+    setPrompt({
+      title: "Rename folder",
+      label: "Name",
+      initial: baseOf(path),
+      ok: (name) => {
+        if (!name || name === baseOf(path)) return;
+        const parent = parentOf(path);
+        run(api.renameFolder(path, parent ? `${parent}/${name}` : name));
+      },
+    });
+
+  const moveToFolder = (c: ConnectionConfig) =>
+    setPrompt({
+      title: `Move “${c.name}”`,
+      label: "Folder",
+      initial: c.folder,
+      suggestions: folders,
+      hint: "Pick or type a folder; leave empty for the top level. You can also drag connections onto folders.",
+      ok: (folder) => run(api.setFolder([c.id], folder)),
+    });
+
+  // Drag and drop: connections and folders onto folders (or the empty area = top level).
+  const dragData = (e: React.DragEvent) => {
+    const conn = e.dataTransfer.getData("application/x-everysql-conn");
+    const folder = e.dataTransfer.getData("application/x-everysql-folder");
+    return { conn, folder };
+  };
+  const dropOn = (target: string) => ({
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTarget(target);
+    },
+    onDragLeave: () => setDropTarget((t) => (t === target ? null : t)),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTarget(null);
+      const { conn, folder } = dragData(e);
+      if (conn) run(api.setFolder([conn], target));
+      else if (folder && folder !== target && !target.startsWith(folder + "/") && parentOf(folder) !== target) {
+        run(api.renameFolder(folder, target ? `${target}/${baseOf(folder)}` : baseOf(folder)));
+      }
+    },
+  });
+
+  // ---------- rendering ----------
+
   const f = filter.trim().toLowerCase();
 
   const renderObjects = (c: ConnectionConfig, db: string, list: DbObject[], schema: string | null, depth: number) => {
@@ -106,13 +211,14 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
       ["Tables", inScope.filter((o) => o.type === "table")],
       ["Views", inScope.filter((o) => o.type === "view")],
     ];
+    const refresh = () => loadObjs(c, db);
     return groups.map(([label, items]) => {
       if (!items.length && label === "Views") return null;
       const gkey = `g:${c.id}:${db}:${schema ?? ""}:${label}`;
       const open = !expanded.has(gkey + ":closed");
       return (
         <div key={gkey}>
-          <Row depth={depth} icon={open ? "▾" : "▸"} label={`${label}`} count={items.length} muted onClick={() => toggle(gkey + ":closed")} />
+          <Row depth={depth} icon={open ? "▾" : "▸"} label={label} count={items.length} muted onClick={() => toggle(gkey + ":closed")} />
           {open &&
             items.map((o) => {
               const key = `t:${c.id}:${db}:${o.schema ?? ""}:${o.name}`;
@@ -121,7 +227,8 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
                 <Row
                   key={key}
                   depth={depth + 1}
-                  icon={o.type === "view" ? "◫" : "▦"}
+                  icon=""
+                  glyph={o.type === "view" ? "◫" : "▦"}
                   label={o.name}
                   selected={selected === key}
                   onClick={() => setSelected(key)}
@@ -130,6 +237,10 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
                     menu.open(e, [
                       { label: "Open", onClick: () => onOpenTable(c, db, o) },
                       { label: "Query this " + o.type, onClick: () => onNewQuery(c, db, sql) },
+                      { separator: true },
+                      { label: "Dump SQL file…", onClick: () => props.onDump(c, db, [o], list) },
+                      ...(o.type === "table" ? [{ label: "Copy table to…", onClick: () => props.onCopyTable(c, db, o) }] : []),
+                      { label: "Refresh", onClick: refresh },
                       { separator: true },
                       { label: "Copy name", onClick: () => navigator.clipboard.writeText(o.name) },
                       { label: "Copy qualified name", onClick: () => navigator.clipboard.writeText(qualifiedName(c.driver, db, o.schema, o.name)) },
@@ -143,91 +254,212 @@ export function Sidebar({ connections, onNewConnection, onEdit, onDelete, onOpen
     });
   };
 
+  const renderConnection = (c: ConnectionConfig, depth: number) => {
+    const ckey = `c:${c.id}`;
+    const cOpen = expanded.has(ckey);
+    const info = driverInfo(c.driver);
+    const dbl = dbs[c.id];
+    return (
+      <div key={c.id}>
+        <Row
+          depth={depth}
+          icon={cOpen ? "▾" : "▸"}
+          badge={{ text: info.short, color: info.color }}
+          label={c.name}
+          bold
+          live={!!dbl?.data}
+          selected={selected === ckey}
+          onClick={() => clickConnection(c)}
+          dnd={{
+            draggable: true,
+            onDragStart: (e) => {
+              e.dataTransfer.setData("application/x-everysql-conn", c.id);
+              e.dataTransfer.effectAllowed = "move";
+            },
+            // Dropping onto a connection means "into the same folder as it".
+            ...dropOn(c.folder),
+          }}
+          onContextMenu={(e) =>
+            menu.open(e, [
+              { label: "New query", onClick: () => onNewQuery(c) },
+              { label: "Execute SQL file…", onClick: () => props.onExecuteFile(c, undefined, () => refreshConnection(c)) },
+              { label: "Refresh", onClick: () => refreshConnection(c) },
+              { label: "Disconnect", onClick: () => disconnect(c), disabled: !dbl?.data },
+              { separator: true },
+              { label: "Edit connection…", onClick: () => onEdit(c) },
+              { label: "Move to folder…", onClick: () => moveToFolder(c) },
+              { label: "Delete connection", danger: true, onClick: () => onDelete(c) },
+            ])
+          }
+        />
+        {cOpen && dbl?.loading && <Row depth={depth + 1} label="Connecting…" muted spinner />}
+        {cOpen && dbl?.error && <ErrorRow depth={depth + 1} text={dbl.error} onRetry={() => loadDbs(c)} />}
+        {cOpen &&
+          dbl?.data?.map((db) => {
+            const dkey = `d:${c.id}:${db}`;
+            const dOpen = expanded.has(dkey);
+            const ol = objs[`${c.id}:${db}`];
+            const refresh = () => {
+              toggle(dkey, true);
+              loadObjs(c, db);
+            };
+            const withObjects = async (fn: (list: DbObject[]) => void) => {
+              try {
+                fn(ol?.data ?? (await listObjects(c.id, c.driver, db)));
+              } catch (e) {
+                alert(errorText(e));
+              }
+            };
+            return (
+              <div key={dkey}>
+                <Row
+                  depth={depth + 1}
+                  icon={dOpen ? "▾" : "▸"}
+                  label={db}
+                  glyph="⛁"
+                  selected={selected === dkey}
+                  onClick={() => clickDatabase(c, db)}
+                  onContextMenu={(e) =>
+                    menu.open(e, [
+                      { label: "New query", onClick: () => onNewQuery(c, db) },
+                      { label: "Execute SQL file…", onClick: () => props.onExecuteFile(c, db, refresh) },
+                      { label: "Dump SQL file…", onClick: () => withObjects((list) => props.onDump(c, db, list, list)) },
+                      { separator: true },
+                      { label: "Refresh", onClick: refresh },
+                    ])
+                  }
+                />
+                {dOpen && ol?.loading && <Row depth={depth + 2} label="Loading…" muted spinner />}
+                {dOpen && ol?.error && <ErrorRow depth={depth + 2} text={ol.error} onRetry={() => loadObjs(c, db)} />}
+                {dOpen &&
+                  ol?.data &&
+                  (hasSchemas(c.driver)
+                    ? [...new Set(ol.data.map((o) => o.schema ?? ""))].map((schema) => {
+                        const skey = `s:${c.id}:${db}:${schema}`;
+                        const sOpen = expanded.has(skey);
+                        return (
+                          <div key={skey}>
+                            <Row
+                              depth={depth + 2}
+                              icon={sOpen ? "▾" : "▸"}
+                              glyph="◇"
+                              label={schema}
+                              selected={selected === skey}
+                              onClick={() => {
+                                setSelected(skey);
+                                toggle(skey);
+                              }}
+                              onContextMenu={(e) =>
+                                menu.open(e, [
+                                  { label: "New query", onClick: () => onNewQuery(c, db) },
+                                  {
+                                    label: "Dump SQL file…",
+                                    onClick: () => props.onDump(c, db, ol.data!.filter((o) => o.schema === schema), ol.data!),
+                                  },
+                                  { label: "Refresh", onClick: refresh },
+                                ])
+                              }
+                            />
+                            {sOpen && renderObjects(c, db, ol.data!, schema, depth + 3)}
+                          </div>
+                        );
+                      })
+                    : renderObjects(c, db, ol.data, null, depth + 2))}
+              </div>
+            );
+          })}
+      </div>
+    );
+  };
+
+  const byName = (a: ConnectionConfig, b: ConnectionConfig) => a.name.localeCompare(b.name);
+
+  const renderFolder = (path: string, depth: number): React.ReactNode => {
+    const open = !collapsed.has(path);
+    const subfolders = folders.filter((x) => parentOf(x) === path);
+    const conns = connections.filter((c) => c.folder === path).sort(byName);
+    const count = connections.filter((c) => c.folder === path || c.folder.startsWith(path + "/")).length;
+    return (
+      <div key={"f:" + path}>
+        <Row
+          depth={depth}
+          icon={open ? "▾" : "▸"}
+          glyph={open ? "📂" : "📁"}
+          label={baseOf(path)}
+          count={count}
+          dropActive={dropTarget === path}
+          onClick={() => toggleFolder(path)}
+          dnd={{
+            draggable: true,
+            onDragStart: (e) => {
+              e.dataTransfer.setData("application/x-everysql-folder", path);
+              e.dataTransfer.effectAllowed = "move";
+            },
+            ...dropOn(path),
+          }}
+          onContextMenu={(e) =>
+            menu.open(e, [
+              { label: "New connection here…", onClick: () => props.onNewConnection(path) },
+              { label: "New sub-folder…", onClick: () => newFolder(path) },
+              { separator: true },
+              { label: "Rename…", onClick: () => renameFolder(path) },
+              { label: "Delete folder (keep connections)", danger: true, onClick: () => run(api.deleteFolder(path)) },
+            ])
+          }
+        />
+        {open && (
+          <>
+            {subfolders.map((s) => renderFolder(s, depth + 1))}
+            {conns.map((c) => renderConnection(c, depth + 1))}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const topFolders = folders.filter((x) => !x.includes("/"));
+  const topConns = connections.filter((c) => !c.folder).sort(byName);
+
   return (
     <div className="sidebar">
       <div className="sidebar-head">
         <input className="sidebar-filter" placeholder="Filter tables…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button className="btn icon" title="New folder" onClick={() => newFolder("")}>📁＋</button>
       </div>
-      <div className="tree">
-        {connections.length === 0 && (
+      <div
+        className={"tree" + (dropTarget === "" ? " drop-root" : "")}
+        {...dropOn("")}
+        onContextMenu={(e) =>
+          menu.open(e, [
+            { label: "New connection…", onClick: () => props.onNewConnection("") },
+            { label: "New folder…", onClick: () => newFolder("") },
+          ])
+        }
+      >
+        {connections.length === 0 && folders.length === 0 && (
           <div className="tree-empty">
             <p>No connections yet.</p>
-            <button className="btn primary" onClick={onNewConnection}>＋ New connection</button>
+            <button className="btn primary" onClick={() => props.onNewConnection("")}>＋ New connection</button>
           </div>
         )}
-        {connections.map((c) => {
-          const ckey = `c:${c.id}`;
-          const cOpen = expanded.has(ckey);
-          const info = driverInfo(c.driver);
-          const dbl = dbs[c.id];
-          return (
-            <div key={c.id}>
-              <Row
-                depth={0}
-                icon={cOpen ? "▾" : "▸"}
-                badge={{ text: info.short, color: info.color }}
-                label={c.name}
-                bold
-                live={!!dbl?.data}
-                selected={selected === ckey}
-                onClick={() => clickConnection(c)}
-                onContextMenu={(e) =>
-                  menu.open(e, [
-                    { label: "New query", onClick: () => onNewQuery(c) },
-                    { label: "Refresh", onClick: () => refreshConnection(c) },
-                    { label: "Disconnect", onClick: () => disconnect(c), disabled: !dbl?.data },
-                    { separator: true },
-                    { label: "Edit connection…", onClick: () => onEdit(c) },
-                    { label: "Delete connection", danger: true, onClick: () => onDelete(c) },
-                  ])
-                }
-              />
-              {cOpen && dbl?.loading && <Row depth={1} label="Connecting…" muted spinner />}
-              {cOpen && dbl?.error && <ErrorRow depth={1} text={dbl.error} onRetry={() => loadDbs(c)} />}
-              {cOpen &&
-                dbl?.data?.map((db) => {
-                  const dkey = `d:${c.id}:${db}`;
-                  const dOpen = expanded.has(dkey);
-                  const ol = objs[`${c.id}:${db}`];
-                  return (
-                    <div key={dkey}>
-                      <Row
-                        depth={1}
-                        icon={dOpen ? "▾" : "▸"}
-                        label={db}
-                        glyph="⛁"
-                        selected={selected === dkey}
-                        onClick={() => clickDatabase(c, db)}
-                        onContextMenu={(e) =>
-                          menu.open(e, [
-                            { label: "New query", onClick: () => onNewQuery(c, db) },
-                            { label: "Refresh", onClick: () => { toggle(dkey, true); loadObjs(c, db); } },
-                          ])
-                        }
-                      />
-                      {dOpen && ol?.loading && <Row depth={2} label="Loading…" muted spinner />}
-                      {dOpen && ol?.error && <ErrorRow depth={2} text={ol.error} onRetry={() => loadObjs(c, db)} />}
-                      {dOpen && ol?.data &&
-                        (hasSchemas(c.driver)
-                          ? [...new Set(ol.data.map((o) => o.schema ?? ""))].map((schema) => {
-                              const skey = `s:${c.id}:${db}:${schema}`;
-                              const sOpen = expanded.has(skey);
-                              return (
-                                <div key={skey}>
-                                  <Row depth={2} icon={sOpen ? "▾" : "▸"} glyph="◇" label={schema} selected={selected === skey} onClick={() => { setSelected(skey); toggle(skey); }} />
-                                  {sOpen && renderObjects(c, db, ol.data!, schema, 3)}
-                                </div>
-                              );
-                            })
-                          : renderObjects(c, db, ol.data, null, 2))}
-                    </div>
-                  );
-                })}
-            </div>
-          );
-        })}
+        {topFolders.map((p) => renderFolder(p, 0))}
+        {topConns.map((c) => renderConnection(c, 0))}
       </div>
       {menu.element}
+      {prompt && (
+        <PromptDialog
+          title={prompt.title}
+          label={prompt.label}
+          initial={prompt.initial}
+          hint={prompt.hint}
+          suggestions={prompt.suggestions}
+          onCancel={() => setPrompt(null)}
+          onOk={(v) => {
+            setPrompt(null);
+            prompt.ok(v);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -244,18 +476,27 @@ function Row(props: {
   live?: boolean;
   spinner?: boolean;
   selected?: boolean;
+  dropActive?: boolean;
+  dnd?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean };
   onClick?: () => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
     <div
-      className={"tree-row" + (props.selected ? " selected" : "") + (props.muted ? " muted" : "") + (props.bold ? " bold" : "")}
+      className={
+        "tree-row" +
+        (props.selected ? " selected" : "") +
+        (props.muted ? " muted" : "") +
+        (props.bold ? " bold" : "") +
+        (props.dropActive ? " drop-target" : "")
+      }
       style={{ paddingLeft: 6 + props.depth * 14 }}
       onClick={props.onClick}
       onDoubleClick={props.onDoubleClick}
       onContextMenu={props.onContextMenu}
       title={props.label}
+      {...props.dnd}
     >
       <span className="tree-twisty">{props.icon ?? ""}</span>
       {props.spinner && <span className="spinner small" />}

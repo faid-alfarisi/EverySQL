@@ -16,15 +16,18 @@ export function emptyConnection(driver: Driver = "mysql"): ConnectionConfig {
     file: "",
     ssl: false,
     color: "",
+    folder: "",
   };
 }
 
 export function ConnectionDialog({
   initial,
+  folders,
   onClose,
   onSaved,
 }: {
   initial: ConnectionConfig;
+  folders: string[];
   onClose: () => void;
   onSaved: (c: ConnectionConfig) => void;
 }) {
@@ -54,7 +57,11 @@ export function ConnectionDialog({
   };
 
   const payload = (): ConnectionConfig => {
-    const out: ConnectionConfig = { ...c, name: c.name.trim() || defaultName(c) };
+    const out: ConnectionConfig = {
+      ...c,
+      name: c.name.trim() || defaultName(c),
+      folder: c.folder.trim().replace(/^\/+|\/+$/g, ""),
+    };
     if (passwordTouched) out.password = password;
     else delete out.password;
     return out;
@@ -124,6 +131,14 @@ export function ConnectionDialog({
           <label>Name</label>
           <input value={c.name} placeholder={defaultName(c)} onChange={(e) => set({ name: e.target.value })} autoFocus />
 
+          <label>Folder</label>
+          <input value={c.folder} placeholder="none (top level)" list="conn-folders" onChange={(e) => set({ folder: e.target.value })} />
+          <datalist id="conn-folders">
+            {folders.map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+
           {sqlite ? (
             <>
               <label>Database file</label>
@@ -154,7 +169,7 @@ export function ConnectionDialog({
               <input
                 type="password"
                 value={password}
-                placeholder={isNew ? "" : "unchanged (saved in system keychain)"}
+                placeholder={isNew ? "" : "unchanged (leave empty to keep the saved password)"}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   setPasswordTouched(true);

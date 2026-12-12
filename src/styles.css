@@ -98,8 +98,8 @@ input[type="checkbox"] { height: auto; }
 
 /* ---------- sidebar ---------- */
 .sidebar { flex: 1; display: flex; flex-direction: column; background: var(--panel); min-width: 0; }
-.sidebar-head { padding: 8px; border-bottom: 1px solid var(--border); }
-.sidebar-filter { width: 100%; }
+.sidebar-head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
+.sidebar-filter { flex: 1; }
 .tree { flex: 1; overflow: auto; padding: 4px 0; user-select: none; }
 .tree-row {
   display: flex; align-items: center; gap: 5px; height: 24px; padding-right: 8px;
@@ -279,3 +279,50 @@ input[type="checkbox"] { height: auto; }
 }
 .spinner.small { width: 10px; height: 10px; border-width: 1.5px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- additions: folders, filter & sort, tools ---------- */
+.btn.icon { padding: 0 7px; font-size: 12px; }
+.btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { color: var(--danger); background: var(--panel-2); }
+.btn.toggled { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.pill { margin-left: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; }
+.store-info { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
+
+.tree-row.drop-target { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.tree.drop-root { box-shadow: inset 0 0 0 2px var(--accent-soft); }
+.tree-row[draggable="true"] { cursor: default; }
+
+.fs-panel { background: var(--panel); border-bottom: 1px solid var(--border); padding: 8px 12px 10px; display: grid; gap: 10px; flex: none; max-height: 45%; overflow: auto; }
+.fs-section { display: grid; gap: 6px; }
+.fs-head { display: flex; align-items: center; gap: 10px; }
+.fs-rules, .fs-sorts { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.fs-sorts { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.fs-rule, .fs-sort { display: flex; align-items: center; gap: 6px; }
+.fs-rule.disabled > :not(input[type="checkbox"]) { opacity: 0.5; }
+.fs-rule select, .fs-sort select { height: 26px; max-width: 200px; }
+.fs-value { width: 200px; height: 26px; }
+.fs-sort { border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 2px 2px 4px; }
+.fs-text { display: grid; grid-template-columns: 70px 1fr; gap: 8px; align-items: start; }
+.fs-text span { padding-top: 6px; }
+.fs-text textarea, .fs-text input {
+  font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius); background: var(--panel); padding: 5px 8px; resize: vertical; outline: none; color: var(--text);
+}
+.fs-text textarea:focus { border-color: var(--accent); }
+.fs-actions { display: flex; gap: 8px; align-items: center; }
+.small-select { height: 24px; font-size: 12px; }
+.radio { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.radio input { height: auto; }
+.radio-col { display: flex; flex-direction: column; gap: 6px; }
+
+.modal.narrow { width: 420px; }
+.field-label { display: block; color: var(--muted); margin-bottom: 6px; }
+input.full { width: 100%; }
+.task-view { margin-top: 14px; display: grid; gap: 6px; }
+.progress { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.progress-bar { height: 100%; background: var(--accent); transition: width 0.2s; }
+.progress-bar.indeterminate { width: 30%; animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.error-list { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 0 10px; }
+.error-list .message-sql { max-height: 60px; overflow: hidden; }

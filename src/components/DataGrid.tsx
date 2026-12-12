@@ -18,6 +18,8 @@ export interface DataGridProps {
   onSort?: (column: string) => void;
   selectedRow?: number | null;
   onSelectRow?: (row: number | null) => void;
+  /** Extra items at the top of a cell's context menu. */
+  cellMenuItems?: (row: number, col: number) => MenuItem[];
 }
 
 function initialWidths(columns: string[], rows: (string | null)[][]): number[] {
@@ -142,7 +144,10 @@ export function DataGrid(props: DataGridProps) {
 
   const cellMenu = (e: React.MouseEvent, r: number, c: number) => {
     selectCell(r, c);
+    const extra = props.cellMenuItems?.(r, c) ?? [];
     const items: MenuItem[] = [
+      ...extra,
+      ...(extra.length ? [{ separator: true }] : []),
       { label: "Copy value", shortcut: "Ctrl+C", onClick: () => copy(rows[r][c] ?? "") },
       { label: "Copy row (tab separated)", onClick: () => copy(rows[r].map((v) => v ?? "").join("\t")) },
       { label: "Copy row as CSV", onClick: () => copy(toCsv(columns, [rows[r]])) },

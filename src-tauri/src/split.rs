@@ -15,6 +15,8 @@ pub fn split_statements(sql: &str, driver: Driver) -> Vec<String> {
     // For Oracle PL/SQL blocks we ignore `;` and wait for a `/` line.
     let mut plsql_block = false;
     let mut checked_block = false;
+    // MySQL dumps switch the terminator with `DELIMITER $$` lines.
+    let mut delim: Vec<char> = vec![';'];
 
     let is_mysql = matches!(driver, Driver::Mysql | Driver::Mariadb);
     let is_pg = matches!(driver, Driver::Postgres);
@@ -75,6 +77,17 @@ pub fn split_statements(sql: &str, driver: Driver) -> Vec<String> {
 
         // Batch / block separators that live alone on a line.
         if at_line_start(i) {
+            if is_mysql {
+                if let Some((end, new_delim)) = delimiter_line(&chars, i) {
+                    let s: String = chars[start..i].iter().collect();
+                    push(&mut out, &s);
+                    delim = new_delim;
+                    i = end;
+                    start = i;
+                    checked_block = false;
+                    continue;
+                }
+            }
             if is_mssql {
                 if let Some(end) = line_is_only(i, "GO") {
                     let s: String = chars[start..i].iter().collect();
@@ -129,10 +142,10 @@ pub fn split_statements(sql: &str, driver: Driver) -> Vec<String> {
             continue;
         }
 
-        if c == ';' && !plsql_block {
+        if !plsql_block && c == delim[0] && chars[i..].starts_with(&delim) {
             let s: String = chars[start..i].iter().collect();
             push(&mut out, &s);
-            i += 1;
+            i += delim.len();
             start = i;
             checked_block = false;
             continue;
@@ -142,6 +155,39 @@ pub fn split_statements(sql: &str, driver: Driver) -> Vec<String> {
     let s: String = chars[start..n].iter().collect();
     push(&mut out, &s);
     out
+}
+
+/// Parses a `DELIMITER xx` line starting at `i`; returns the line end and the new delimiter.
+fn delimiter_line(chars: &[char], i: usize) -> Option<(usize, Vec<char>)> {
+    const KW: &str = "DELIMITER";
+    let n = chars.len();
+    if i + KW.len() >= n {
+        return None;
+    }
+    for (k, kc) in KW.chars().enumerate() {
+        if !chars[i + k].eq_ignore_ascii_case(&kc) {
+            return None;
+        }
+    }
+    let mut p = i + KW.len();
+    if !chars[p].is_whitespace() || chars[p] == '\n' {
+        return None;
+    }
+    while p < n && (chars[p] == ' ' || chars[p] == '\t') {
+        p += 1;
+    }
+    let tok_start = p;
+    while p < n && !chars[p].is_whitespace() {
+        p += 1;
+    }
+    if p == tok_start {
+        return None;
+    }
+    let tok = chars[tok_start..p].to_vec();
+    while p < n && chars[p] != '\n' {
+        p += 1;
+    }
+    Some((p, tok))
 }
 
 fn starts_comment(chars: &[char], i: usize, hash_comments: bool) -> bool {
@@ -243,6 +289,9 @@ fn has_code(s: &str) -> bool {
     while i < chars.len() {
         if chars[i].is_whitespace() {
             i += 1;
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') && chars.get(i + 2) == Some(&'!') {
+            // MySQL executable comment, e.g. /*!40101 SET NAMES utf8 */
+            return true;
         } else if starts_comment(&chars, i, false) {
             i = skip_comment(&chars, i);
         } else {
@@ -278,6 +327,18 @@ mod tests {
     fn oracle_block() {
         let v = split_statements("select 1 from dual;\nBEGIN\n  null;\nEND;\n/\nselect 2 from dual;", Driver::Oracle);
         assert_eq!(v, vec!["select 1 from dual", "BEGIN\n  null;\nEND;", "select 2 from dual"]);
+    }
+
+    #[test]
+    fn mysql_delimiter() {
+        let sql = "DROP TRIGGER IF EXISTS t1;\nDELIMITER ;;\nCREATE TRIGGER t1 BEFORE INSERT ON x FOR EACH ROW BEGIN SET NEW.a = 1; END ;;\nDELIMITER ;\n/*!40101 SET NAMES utf8 */;\nselect 1;";
+        let v = split_statements(sql, Driver::Mysql);
+        assert_eq!(v, vec![
+            "DROP TRIGGER IF EXISTS t1",
+            "CREATE TRIGGER t1 BEFORE INSERT ON x FOR EACH ROW BEGIN SET NEW.a = 1; END",
+            "/*!40101 SET NAMES utf8 */",
+            "select 1",
+        ]);
     }
 
     #[test]

@@ -13,6 +13,17 @@ export interface ConnectionConfig {
   file: string;
   ssl: boolean;
   color: string;
+  /** Sidebar folder path such as "Work/Clients"; "" = top level. */
+  folder: string;
+}
+
+export interface FileSummary {
+  total: number;
+  executed: number;
+  failed: number;
+  cancelled: boolean;
+  errors: { index: number; sql: string; error: string }[];
+  elapsedMs: number;
 }
 
 export interface QueryResult {

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectionConfig, DbObject, Driver, QueryResult } from "./types";
+import type { ConnectionConfig, DbObject, Driver, FileSummary, QueryResult } from "./types";
 import * as dialect from "./dialect";
 
 export const api = {
@@ -23,6 +23,16 @@ export const api = {
     }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   writeTextFile: (path: string, contents: string) => invoke<void>("write_text_file", { path, contents }),
+  appendTextFile: (path: string, contents: string) => invoke<void>("append_text_file", { path, contents }),
+  storeInfo: () => invoke<{ path: string; portable: boolean }>("store_info"),
+  listFolders: () => invoke<string[]>("list_folders"),
+  createFolder: (path: string) => invoke<void>("create_folder", { path }),
+  renameFolder: (from: string, to: string) => invoke<void>("rename_folder", { from, to }),
+  deleteFolder: (path: string) => invoke<void>("delete_folder", { path }),
+  setFolder: (ids: string[], folder: string) => invoke<void>("set_folder", { ids, folder }),
+  executeFile: (id: string, database: string | undefined, path: string, continueOnError: boolean) =>
+    invoke<FileSummary>("execute_file", { id, database: database ?? null, path, continueOnError }),
+  cancelFile: () => invoke<void>("cancel_file"),
 };
 
 /** Runs a single statement and throws if it failed. */

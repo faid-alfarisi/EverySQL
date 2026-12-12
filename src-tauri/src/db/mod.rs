@@ -41,6 +41,8 @@ pub struct ConnectionConfig {
     pub file: String,
     pub ssl: bool,
     pub color: String,
+    /// Sidebar folder, "" for top level. Nested folders use "a/b".
+    pub folder: String,
 }
 
 impl ConnectionConfig {
@@ -189,15 +191,15 @@ pub fn bytes_to_display(b: &[u8]) -> String {
     }
 }
 
+/// Full hex of binary values (dumps rely on it being complete); the grid
+/// shortens long values for display.
 pub fn hex(b: &[u8]) -> String {
-    const MAX: usize = 4096;
-    let mut s = String::with_capacity(2 + b.len().min(MAX) * 2);
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut s = String::with_capacity(2 + b.len() * 2);
     s.push_str("0x");
-    for byte in b.iter().take(MAX) {
-        s.push_str(&format!("{:02X}", byte));
-    }
-    if b.len() > MAX {
-        s.push_str("…");
+    for byte in b {
+        s.push(DIGITS[(byte >> 4) as usize] as char);
+        s.push(DIGITS[(byte & 15) as usize] as char);
     }
     s
 }

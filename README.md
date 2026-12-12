@@ -7,7 +7,8 @@ Supported databases: **MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle,
 
 ## Features
 
-- Saved connections. Passwords are stored in the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux).
+- Saved connections, grouped in **folders**. Nest folders with `/` (e.g. `Clients/Acme`). Drag connections and folders to move them, or right-click → *Move to folder…*.
+- **Portable**: all connections and folders live in one file, `everysql-connections.json`, next to the executable (see below).
 - Object tree: connection → database (Oracle: schema) → schema (PostgreSQL/SQL Server) → tables and views, with a filter box.
 - Query editor (CodeMirror) with per-dialect syntax highlighting and table-name autocompletion.
   - `Ctrl+Enter` / `F5` runs the selection, or the whole editor if nothing is selected, one statement at a time.
@@ -16,11 +17,35 @@ Supported databases: **MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle,
   - Open and save `.sql` files.
 - Results grid: virtualized (handles thousands of rows), resizable columns, keyboard navigation, copy cell/row/CSV, export to CSV, multiple result sets plus a Messages tab.
 - Table tab:
-  - **Data**: paging, a `WHERE` filter, and sorting by clicking a header.
+  - **Data**: paging, plus **Filter & Sort**. Its *Builder* mode has conditions (=, ≠, <, >, contains, begins with, in list, between, is NULL, …) matched with AND/OR, and multi-column sort. *Text* mode takes raw `WHERE` and `ORDER BY`. You can also click a header to sort, or right-click a cell → *Filter: equals this value*.
   - **Editing**: when the table has a primary key, double-click a cell to edit it, or add and delete rows.
   - **Structure**: columns, types, nullability, defaults and keys.
   - **DDL**: the table's `CREATE` statement.
+- **Execute SQL file**: right-click a connection or database. Runs a `.sql` file statement by statement, with progress and an error list. It understands MySQL `DELIMITER`, SQL Server `GO` and Oracle `/`.
+- **Dump SQL file**: right-click a table, schema or database. Writes structure and/or data, optionally with `DROP` statements first. The dump can be loaded back with *Execute SQL file*.
+- **Copy table to…**: right-click a table. Copies to another database, on the same or another connection, with or without rows.
+  - When source and target are on the same server, the rows are copied by the server itself.
+  - Between different database types, column types are converted.
 - Light and dark theme follow the OS.
+
+## Portable mode
+
+The connection list is stored in one file, `everysql-connections.json`, in the same folder as the program:
+
+| | |
+|---|---|
+| Windows | next to `EverySQL.exe` |
+| macOS | next to `EverySQL.app` |
+| Linux | next to the `.AppImage` |
+
+Copy the folder to another computer or a USB stick and the connections come along.
+In portable mode, **passwords are saved in that file as plain text**, so keep the folder somewhere private.
+
+If the program's folder isn't writable (e.g. installed under `Program Files`), EverySQL falls back to the per-user config folder.
+In that case passwords go to the OS keychain.
+The top-right corner of the window shows which file is in use.
+
+For a portable Windows build, take `src-tauri/target/release/everysql.exe` after `npm run tauri build`. It's a single file and only needs WebView2, which ships with Windows 10/11.
 
 ## Prerequisites
 
@@ -85,3 +110,7 @@ The backend runs SQL and returns rows as text. All dialect-specific SQL lives in
 - SQL Server: leave the user name empty to use Windows authentication (Windows only).
 - Statements in a query tab run in autocommit mode. `BEGIN`/`COMMIT` work within one tab's session.
 - Running queries can't be cancelled yet.
+- Dumps:
+  - For MySQL/MariaDB and SQLite, the database's own `CREATE TABLE` is used.
+  - For PostgreSQL, the structure is generated, and indexes, constraints and foreign keys are added.
+  - For SQL Server and Oracle, the structure is generated from column metadata (columns, defaults, identity, primary key); other indexes and foreign keys are not included.

@@ -7,6 +7,7 @@ import { errorText, queryOne } from "../api";
 import * as D from "../dialect";
 import { DataGrid } from "./DataGrid";
 import { useDarkMode } from "../theme";
+import { activeCount, buildOrder, buildWhere, emptyFilterSort, FilterSortPanel, newRule, type FilterSortState } from "./FilterSortPanel";
 
 interface Props {
   conn: ConnectionConfig;
@@ -37,9 +38,10 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(200);
-  const [whereInput, setWhereInput] = useState("");
-  const [where, setWhere] = useState("");
-  const [sort, setSort] = useState<{ column: string; desc: boolean } | null>(null);
+  const [fs, setFs] = useState<FilterSortState>(emptyFilterSort);
+  const [showFs, setShowFs] = useState(false);
+  const where = buildWhere(d, fs);
+  const orderBy = buildOrder(d, fs);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -75,7 +77,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     setLoading(true);
     setError(null);
     try {
-      const sql = D.selectPageSql(d, qualified, { limit: pageSize, offset: page * pageSize, where, orderBy: sort });
+      const sql = D.selectPageSql(d, qualified, { limit: pageSize, offset: page * pageSize, where, orderBy });
       const r = await queryOne(conn.id, sdb, sql, pageSize);
       setData(r);
       setSelectedRow(null);
@@ -88,7 +90,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     } finally {
       setLoading(false);
     }
-  }, [conn.id, sdb, d, qualified, page, pageSize, where, sort]);
+  }, [conn.id, sdb, d, qualified, page, pageSize, where, orderBy]);
 
   useEffect(() => {
     loadStructure();
@@ -160,9 +162,26 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     }
   };
 
-  const toggleSort = (column: string) => {
+  const applyFs = (next: FilterSortState) => {
     setPage(0);
-    setSort((s) => (s?.column !== column ? { column, desc: false } : !s.desc ? { column, desc: true } : null));
+    setFs(next);
+  };
+
+  // Header click cycles that column: ascending, descending, unsorted.
+  const toggleSort = (column: string) => {
+    const cur = fs.mode === "builder" && fs.sorts.length === 1 && fs.sorts[0].column === column ? fs.sorts[0] : null;
+    const sorts = !cur ? [{ column, desc: false }] : !cur.desc ? [{ column, desc: true }] : [];
+    applyFs({ ...fs, mode: "builder", sorts });
+  };
+
+  const headerSort = fs.mode === "builder" && fs.sorts.length ? fs.sorts[0] : null;
+
+  const filterBy = (r: number, c: number, op: "=" | "<>") => {
+    if (!data) return;
+    const v = data.rows[r][c];
+    const column = data.columns[c];
+    const rule = v === null ? newRule(column, op === "=" ? "null" : "not null") : newRule(column, op, v);
+    applyFs({ ...fs, mode: "builder", rules: [...(fs.mode === "builder" ? fs.rules : []), rule] });
   };
 
   const pages = total === null ? null : Math.max(1, Math.ceil(total / pageSize));
@@ -197,22 +216,18 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
               </>
             )}
             <div className="sep" />
-            <form
-              className="filter"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setPage(0);
-                setWhere(whereInput);
-              }}
-            >
-              <span className="muted small">WHERE</span>
-              <input value={whereInput} onChange={(e) => setWhereInput(e.target.value)} placeholder="e.g. id > 100 AND name LIKE 'A%'" spellCheck={false} />
-              <button className="btn" type="submit">Filter</button>
-            </form>
-            <button className="btn" onClick={() => onOpenQuery(D.selectPageSql(d, qualified, { limit: pageSize, offset: from, where, orderBy: sort }))} title="Open this query in a new query tab">
+            <button className={"btn" + (showFs ? " toggled" : "")} onClick={() => setShowFs((v) => !v)} title="Filter and sort">
+              ⧩ Filter & Sort{activeCount(fs) > 0 && <span className="pill">{activeCount(fs)}</span>}
+            </button>
+            {where && !showFs && <span className="muted small ellipsis" title={where}>WHERE {where}</span>}
+            <div className="spacer" />
+            <button className="btn" onClick={() => onOpenQuery(D.selectPageSql(d, qualified, { limit: pageSize, offset: from, where, orderBy }))} title="Open this query in a new query tab">
               SQL
             </button>
           </div>
+          {showFs && (
+            <FilterSortPanel driver={d} columns={data?.columns.length ? data.columns : columns.map((c) => c.name)} value={fs} onApply={applyFs} />
+          )}
           {error && <pre className="error-banner" onClick={() => setError(null)} title="Click to dismiss">{error}</pre>}
           <div className="grid-wrap">
             {loading && !data ? (
@@ -224,8 +239,13 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                 rowNumberOffset={from}
                 onCommitEdit={editable ? commitEdit : undefined}
                 onDeleteRow={editable ? deleteRow : undefined}
-                sort={sort}
+                sort={headerSort}
                 onSort={toggleSort}
+                cellMenuItems={(r, c) => [
+                  { label: "Filter: equals this value", onClick: () => filterBy(r, c, "=") },
+                  { label: "Filter: not this value", onClick: () => filterBy(r, c, "<>") },
+                  ...(activeCount(fs) ? [{ label: "Clear filter & sort", onClick: () => applyFs(emptyFilterSort()) }] : []),
+                ]}
                 onSelectRow={setSelectedRow}
               />
             ) : null}

@@ -121,6 +121,7 @@ ORDER BY ORDINAL_POSITION`;
   CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS "Nullable",
   pg_get_expr(d.adbin, d.adrelid) AS "Default",
   CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid AND i.indisprimary AND a.attnum = ANY(i.indkey)) THEN 'PRI' ELSE '' END AS "Key",
+  CASE WHEN a.attidentity <> '' THEN 'identity' WHEN pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%' THEN 'serial' ELSE '' END AS "Extra",
   col_description(a.attrelid, a.attnum) AS "Comment"
 FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
 WHERE a.attrelid = ${reg} AND a.attnum > 0 AND NOT a.attisdropped
@@ -155,7 +156,8 @@ ORDER BY c.ORDINAL_POSITION`;
   CASE WHEN EXISTS (
     SELECT 1 FROM all_constraints k JOIN all_cons_columns cc ON k.owner = cc.owner AND k.constraint_name = cc.constraint_name
     WHERE k.constraint_type = 'P' AND k.owner = c.owner AND k.table_name = c.table_name AND cc.column_name = c.column_name
-  ) THEN 'PRI' END AS "Key"
+  ) THEN 'PRI' END AS "Key",
+  CASE WHEN c.identity_column = 'YES' THEN 'identity' END AS "Extra"
 FROM all_tab_columns c WHERE c.owner = ${lit(db)} AND c.table_name = ${lit(table)}
 ORDER BY c.column_id`;
     case "sqlite":
@@ -168,13 +170,11 @@ FROM pragma_table_info(${lit(table)}, ${lit(db)}) ORDER BY cid`;
 export function selectPageSql(
   d: Driver,
   table: string,
-  opts: { limit: number; offset: number; where?: string; orderBy?: { column: string; desc: boolean } | null },
+  opts: { limit: number; offset: number; where?: string; orderBy?: string },
 ): string {
   let sql = `SELECT * FROM ${table}`;
   if (opts.where?.trim()) sql += ` WHERE ${opts.where.trim()}`;
-  const order = opts.orderBy
-    ? ` ORDER BY ${quoteIdent(d, opts.orderBy.column)}${opts.orderBy.desc ? " DESC" : ""}`
-    : "";
+  const order = opts.orderBy?.trim() ? ` ORDER BY ${opts.orderBy.trim()}` : "";
   switch (d) {
     case "mssql":
       return `${sql}${order || " ORDER BY (SELECT NULL)"} OFFSET ${opts.offset} ROWS FETCH NEXT ${opts.limit} ROWS ONLY`;

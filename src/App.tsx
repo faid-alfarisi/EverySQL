@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, DbObject, Tab } from "./types";
 import { api, errorText } from "./api";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type Refresh } from "./components/Sidebar";
+import { CopyTableDialog, DumpDialog, ExecuteFileDialog } from "./components/ToolDialogs";
 import { ConnectionDialog, emptyConnection } from "./components/ConnectionDialog";
 import { QueryTab } from "./components/QueryTab";
 import { TableTab } from "./components/TableTab";
@@ -19,12 +20,39 @@ export default function App() {
   const [dialog, setDialog] = useState<ConnectionConfig | null>(null);
   const [sidebarW, setSidebarW] = useState(260);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [storeInfo, setStoreInfo] = useState<{ path: string; portable: boolean } | null>(null);
+  const [tool, setTool] = useState<React.ReactNode>(null);
+  const [refreshSignal, setRefreshSignal] = useState<{ connId: string; db: string; n: number } | null>(null);
 
   const reload = () =>
-    api
-      .listConnections()
-      .then(setConnections)
+    Promise.all([api.listConnections(), api.listFolders()])
+      .then(([c, f]) => {
+        setConnections(c);
+        setFolders(f);
+      })
       .catch((e) => setLoadError(errorText(e)));
+
+  useEffect(() => {
+    api.storeInfo().then(setStoreInfo).catch(() => {});
+  }, []);
+
+  const closeTool = () => setTool(null);
+  const executeFile = (c: ConnectionConfig, db: string | undefined, refresh: Refresh) =>
+    setTool(<ExecuteFileDialog conn={c} database={db} onClose={closeTool} onDone={refresh} />);
+  const dump = (c: ConnectionConfig, db: string, objects: DbObject[]) =>
+    setTool(<DumpDialog conn={c} database={db} objects={objects} onClose={closeTool} />);
+  const copyTable = (c: ConnectionConfig, db: string, o: DbObject) =>
+    setTool(
+      <CopyTableDialog
+        conn={c}
+        database={db}
+        object={o}
+        connections={connections}
+        onClose={closeTool}
+        onDone={(t, tdb) => setRefreshSignal((s) => ({ connId: t.id, db: tdb, n: (s?.n ?? 0) + 1 }))}
+      />,
+    );
 
   useEffect(() => {
     reload();
@@ -117,13 +145,24 @@ export default function App() {
         <button className="btn" onClick={() => newQuery()} title="New query (Ctrl+T)">New query</button>
         <div className="spacer" />
         {loadError && <span className="error-text small">{loadError}</span>}
+        {storeInfo && (
+          <span className="muted small store-info" title={storeInfo.path}>
+            {storeInfo.portable ? "Portable" : "Profiles"}: {storeInfo.path.split(/[\\/]/).pop()}
+          </span>
+        )}
       </header>
 
       <div className="main">
         <div style={{ width: sidebarW }} className="sidebar-wrap">
           <Sidebar
             connections={connections}
-            onNewConnection={() => setDialog(emptyConnection())}
+            folders={folders}
+            refreshSignal={refreshSignal}
+            onChanged={reload}
+            onExecuteFile={executeFile}
+            onDump={dump}
+            onCopyTable={copyTable}
+            onNewConnection={(folder) => setDialog({ ...emptyConnection(), folder })}
             onEdit={(c) => setDialog(c)}
             onDelete={deleteConnection}
             onOpenTable={openTable}
@@ -201,9 +240,11 @@ export default function App() {
         </div>
       </div>
 
+      {tool}
       {dialog && (
         <ConnectionDialog
           initial={dialog}
+          folders={folders}
           onClose={() => setDialog(null)}
           onSaved={() => {
             setDialog(null);
