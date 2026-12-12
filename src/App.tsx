@@ -105,8 +105,9 @@ export default function App() {
 
   const closeTab = async (id: string) => {
     const tab = tabs.find((t) => t.id === id);
-    if (tab?.kind === "design" && tab.dirty) {
-      const ok = await ask(`“${tab.title}” has unsaved design changes. Close it and discard them?`, { title: "Unsaved changes", kind: "warning" });
+    if ((tab?.kind === "design" || tab?.kind === "table") && tab.dirty) {
+      const what = tab.kind === "design" ? "design changes" : "row edits";
+      const ok = await ask(`“${tab.title}” has unsaved ${what}. Close it and discard them?`, { title: "Unsaved changes", kind: "warning" });
       if (!ok) return;
     }
     setTabs((ts) => {
@@ -236,7 +237,7 @@ export default function App() {
                       {t.kind === "query" ? "⌨" : t.kind === "design" ? "✎" : t.objectType === "view" ? "◫" : "▦"}
                     </span>
                     <span className="tab-title">
-                      {t.kind === "design" && t.dirty ? "• " : ""}
+                      {t.kind !== "query" && t.dirty ? "• " : ""}
                       {t.title}
                       {t.kind === "design" && <span className="muted"> (design)</span>}
                     </span>
@@ -300,6 +301,7 @@ export default function App() {
                         objectType={t.objectType}
                         onOpenQuery={(sql) => newQuery(conn, t.database, sql)}
                         onDesign={() => openDesign(conn, t.database, t.schema, t.table)}
+                        onDirty={(dirty) => setTabs((ts) => ts.map((x) => (x.id === t.id && x.kind === "table" && !!x.dirty !== dirty ? { ...x, dirty } : x)))}
                       />
                     ) : null;
                   })()

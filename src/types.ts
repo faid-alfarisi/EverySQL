@@ -61,6 +61,7 @@ export type Tab =
       schema: string | null;
       table: string;
       objectType: "table" | "view";
+      dirty?: boolean;
     }
   | {
       id: string;

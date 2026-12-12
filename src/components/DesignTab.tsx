@@ -75,7 +75,9 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
   const isNew = orig === null;
   const dirty = isNew ? cur.table.trim() !== "" || cur.fields.length > 1 || cur.fields[0]?.name !== "id" : plan.statements.length > 0 || plan.problems.length > 0;
 
-  useEffect(() => onDirty(dirty && !loading), [dirty, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onDirty(dirty && !loading);
+  }, [dirty, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- edits
 

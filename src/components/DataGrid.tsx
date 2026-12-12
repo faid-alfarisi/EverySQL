@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { toCsv } from "../csv";
+import { DatePicker, type DateKind } from "./DatePicker";
 
 const ROW_H = 26;
 const HEADER_H = 28;
+/** Header height when each column shows its data type on a second line. */
+const HEADER_TYPED_H = 44;
+const typeWidth = (t: string | null | undefined) => (t ? Math.min(380, t.length * 6.6 + 26) : 0);
 const OVERSCAN = 10;
 
 export interface DataGridProps {
@@ -18,6 +22,28 @@ export interface DataGridProps {
   onSort?: (column: string) => void;
   /** Selected row indexes, sorted ascending. */
   onSelectionChange?: (rows: number[]) => void;
+  /** Unsaved edits of one row (column index -> value), shown instead of the stored values. */
+  pending?: { r: number; values: Record<number, string | null> } | null;
+  /** Ctrl+S: save the pending row. */
+  onPostPending?: () => void;
+  /** Esc: drop the pending row's edits. */
+  onCancelPending?: () => void;
+  /** Called instead of inline editing for values with line breaks (an input would flatten them). */
+  onEditMultiline?: (r: number, c: number) => void;
+  /** Changing `n` moves the selection to (r, c). */
+  focusCell?: { r: number; c: number; n: number } | null;
+  /** Per column: the data type shown under the name (table tabs). */
+  columnTypes?: (string | null)[];
+  /** Per column: "date" or "datetime" gets a picker button on the selected cell. */
+  columnKinds?: (DateKind | null)[];
+  /** Index of an unsaved new row (shown with "(Default)" in cells not typed into). */
+  newRowIndex?: number | null;
+  /** ↓ (or Enter) on the last row asks for a new row; `c` is the current column. */
+  onAppendRow?: (c: number) => void;
+  /** Mouse wheel moves the selected row instead of scrolling (table tabs, like Navicat). */
+  wheelMovesRow?: boolean;
+  /** The focused cell (row, column index), or null. */
+  onActiveCell?: (cell: { r: number; c: number } | null) => void;
   /** Changing this clears the selection (e.g. a new page was loaded). Defaults to `rows`. */
   resetKey?: unknown;
   /** Extra items at the top of a cell's context menu. */
@@ -40,18 +66,33 @@ export function DataGrid(props: DataGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(400);
-  const [widths, setWidths] = useState<number[]>(() => initialWidths(columns, rows));
+  const headH = props.columnTypes ? HEADER_TYPED_H : HEADER_H;
+  const [widths, setWidths] = useState<number[]>(() =>
+    initialWidths(columns, rows).map((w, c) => Math.max(w, typeWidth(props.columnTypes?.[c]))),
+  );
+  // Types can arrive after the data: widen columns whose type wouldn't fit (user-resized widths stay if wide enough).
+  const typesKey = props.columnTypes?.join("\u0001") ?? "";
+  useEffect(() => {
+    if (props.columnTypes) setWidths((ws) => ws.map((w, c) => Math.max(w, typeWidth(props.columnTypes?.[c]))));
+  }, [typesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
   // Multi-row selection, plus the row Shift ranges start from.
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const cornerRef = useRef<HTMLInputElement>(null);
-  const [editing, setEditing] = useState<{ r: number; c: number; value: string } | null>(null);
+  /** "overwrite" (started by typing): arrows move between cells. "caret": arrows move the caret. */
+  const [editing, setEditing] = useState<{ r: number; c: number; value: string; mode: "caret" | "overwrite" } | null>(null);
+  /** Set once an inline edit is committed or cancelled, so the input's blur doesn't commit it again. */
+  const editDone = useRef(false);
+  const pending = props.pending ?? null;
+  const val = (r: number, c: number) => (pending && pending.r === r && c in pending.values ? pending.values[c] : rows[r][c]);
+  const isDirty = (r: number, c: number) => !!pending && pending.r === r && c in pending.values && pending.values[c] !== rows[r][c];
   const menu = useContextMenu();
+  const [picker, setPicker] = useState<{ r: number; c: number; anchor: DOMRect } | null>(null);
 
   const colKey = columns.join("\u0001");
   useEffect(() => {
-    setWidths(initialWidths(columns, rows));
+    setWidths(initialWidths(columns, rows).map((w, c) => Math.max(w, typeWidth(props.columnTypes?.[c]))));
     setSel(null);
     setEditing(null);
     // Recompute only when the column set changes, not on every edit.
@@ -69,6 +110,22 @@ export function DataGrid(props: DataGridProps) {
   useEffect(() => {
     if ([...picked].some((r) => r >= rows.length)) setPicked(new Set([...picked].filter((r) => r < rows.length)));
   }, [rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const focusCell = props.focusCell;
+  useEffect(() => {
+    if (!focusCell || focusCell.r >= rows.length) return;
+    const c = Math.min(focusCell.c, columns.length - 1);
+    setSel({ r: focusCell.r, c });
+    setPicked(new Set([focusCell.r]));
+    setAnchor(focusCell.r);
+    scrollRef.current?.focus();
+    scrollIntoView(focusCell.r, c);
+  }, [focusCell?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onActiveCell = props.onActiveCell;
+  useEffect(() => {
+    onActiveCell?.(sel);
+  }, [sel, onActiveCell]);
 
   const pickedList = useMemo(() => [...picked].sort((a, b) => a - b), [picked]);
   const onSelectionChange = props.onSelectionChange;
@@ -140,7 +197,7 @@ export function DataGrid(props: DataGridProps) {
     const el = scrollRef.current;
     if (!el) return;
     const top = r * ROW_H;
-    const bodyH = el.clientHeight - HEADER_H;
+    const bodyH = el.clientHeight - headH;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_H > el.scrollTop + bodyH) el.scrollTop = top + ROW_H - bodyH;
     const left = offsets[c];
@@ -149,26 +206,44 @@ export function DataGrid(props: DataGridProps) {
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
   };
 
-  const startEdit = (r: number, c: number) => {
+  const startEdit = (r: number, c: number, initial?: string) => {
     if (!onCommitEdit) return;
-    setEditing({ r, c, value: rows[r][c] ?? "" });
+    const current = val(r, c);
+    if (initial === undefined && current !== null && current.includes("\n") && props.onEditMultiline) return props.onEditMultiline(r, c);
+    editDone.current = false;
+    setEditing({ r, c, value: initial ?? current ?? "", mode: initial === undefined ? "caret" : "overwrite" });
   };
 
-  const commit = async (value: string | null) => {
-    if (!editing || !onCommitEdit) return;
+  /** Ends inline editing, handing the value over when it changed. */
+  const commit = async (value: string) => {
+    if (!editing || !onCommitEdit || editDone.current) return;
+    editDone.current = true;
     const { r, c } = editing;
-    if (value === rows[r][c]) {
-      setEditing(null);
-      return;
-    }
-    const ok = await onCommitEdit(r, c, value);
-    if (ok) setEditing(null);
+    setEditing(null);
     scrollRef.current?.focus();
+    if (value !== (val(r, c) ?? "") || (val(r, c) === null && value !== "")) await onCommitEdit(r, c, value);
+  };
+
+  /** ↓ on the last row adds a new row (the wheel never does). */
+  const canAppend = (r: number) => !!props.onAppendRow && r === rows.length - 1 && props.newRowIndex == null;
+
+  /** Commits the inline edit, then moves like the grid's own arrow keys. */
+  const commitAndMove = (value: string, dr: number, dc: number) => {
+    if (!editing) return;
+    const { r, c } = editing;
+    commit(value);
+    if (dr > 0 && canAppend(r)) return props.onAppendRow!(c + dc);
+    const nr = Math.max(0, Math.min(rows.length - 1, r + dr));
+    const nc = Math.max(0, Math.min(columns.length - 1, c + dc));
+    if (nr !== r || nc !== c) {
+      selectCell(nr, nc);
+      scrollIntoView(nr, nc);
+    }
   };
 
   const copy = (text: string) => navigator.clipboard.writeText(text).catch(() => {});
 
-  const asTsv = (list: number[]) => list.map((i) => rows[i].map((v) => v ?? "").join("\t")).join("\n");
+  const asTsv = (list: number[]) => list.map((i) => rows[i].map((_, c) => val(i, c) ?? "").join("\t")).join("\n");
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (editing) return;
@@ -176,6 +251,10 @@ export function DataGrid(props: DataGridProps) {
     if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       return selectAll();
+    }
+    if (mod && e.key.toLowerCase() === "s" && props.onPostPending) {
+      e.preventDefault();
+      return props.onPostPending();
     }
     if (!sel) return;
     const { r, c } = sel;
@@ -190,7 +269,19 @@ export function DataGrid(props: DataGridProps) {
       e.preventDefault();
     };
     switch (e.key) {
-      case "ArrowDown": return move(r + 1, c);
+      case "F4":
+        e.preventDefault();
+        return openPicker(r, c);
+      case "ArrowDown":
+        if (e.altKey && kindOf(c)) {
+          e.preventDefault();
+          return openPicker(r, c);
+        }
+        if (canAppend(r) && !e.shiftKey) {
+          e.preventDefault();
+          return props.onAppendRow!(c);
+        }
+        return move(r + 1, c);
       case "ArrowUp": return move(r - 1, c);
       case "ArrowLeft": return move(r, c - 1);
       case "ArrowRight": return move(r, c + 1);
@@ -207,14 +298,115 @@ export function DataGrid(props: DataGridProps) {
         e.preventDefault();
         return pickRow(r, { ctrl: true });
       case "Escape":
+        if ((pending || props.newRowIndex != null) && props.onCancelPending) return props.onCancelPending();
         return pickRow(r, {});
+      case "Backspace":
+        e.preventDefault();
+        return startEdit(r, c, "");
       case "Delete":
         if (onDeleteRows && (e.shiftKey || mod)) onDeleteRows(pickedList.length ? pickedList : [r]);
         return;
     }
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
-      copy(picked.size > 1 ? asTsv(pickedList) : (rows[r][c] ?? ""));
+      copy(picked.size > 1 ? asTsv(pickedList) : (val(r, c) ?? ""));
+      return;
+    }
+    // Typing starts editing and replaces the value, like a spreadsheet.
+    if (e.key.length === 1 && !mod && !e.altKey && onCommitEdit) {
+      e.preventDefault();
+      startEdit(r, c, e.key);
+    }
+  };
+
+  // Mouse wheel moves the current row (like Navicat) once a cell is selected.
+  const wheelAcc = useRef(0);
+  const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
+  wheelRef.current = (e: WheelEvent) => {
+    if (picker || !props.wheelMovesRow || !sel || e.shiftKey || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY;
+    let steps: number;
+    if (Math.abs(dy) >= 50) {
+      // A mouse wheel notch (about 100px, more with display scaling): one row each.
+      wheelAcc.current = 0;
+      steps = Math.sign(dy) * Math.max(1, Math.floor(Math.abs(dy) / 100));
+    } else {
+      // Touchpads send many small deltas: add them up. A direction change starts over.
+      if (Math.sign(dy) !== Math.sign(wheelAcc.current)) wheelAcc.current = 0;
+      wheelAcc.current += dy;
+      steps = Math.trunc(wheelAcc.current / 50);
+      if (!steps) return;
+      wheelAcc.current -= steps * 50;
+    }
+    const base = editing ? editing.r : sel.r;
+    const nr = Math.max(0, Math.min(rows.length - 1, base + steps));
+    if (editing) {
+      const input = scrollRef.current?.querySelector<HTMLInputElement>("input.cell-editor");
+      commit(input?.value ?? editing.value);
+    }
+    if (nr === sel.r) return;
+    selectCell(nr, sel.c);
+    scrollIntoView(nr, sel.c);
+  };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const h = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+  }, []);
+
+  const kindOf = (c: number) => (onCommitEdit ? (props.columnKinds?.[c] ?? null) : null);
+
+  const openPicker = (r: number, c: number) => {
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
+    if (el && kindOf(c)) setPicker({ r, c, anchor: el.getBoundingClientRect() });
+  };
+
+  const onEditorKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!editing) return;
+    e.stopPropagation();
+    const input = e.currentTarget;
+    const v = input.value;
+    const atStart = input.selectionStart === 0 && input.selectionEnd === 0;
+    const atEnd = input.selectionStart === v.length && input.selectionEnd === v.length;
+    const overwrite = editing.mode === "overwrite";
+    const stop = () => e.preventDefault();
+    switch (e.key) {
+      case "Enter":
+        stop();
+        return commitAndMove(v, e.shiftKey ? -1 : 1, 0);
+      case "Escape":
+        stop();
+        editDone.current = true;
+        setEditing(null);
+        return scrollRef.current?.focus();
+      case "Tab":
+        stop();
+        return commitAndMove(v, 0, e.shiftKey ? -1 : 1);
+      case "ArrowUp":
+        stop();
+        return commitAndMove(v, -1, 0);
+      case "ArrowDown":
+        stop();
+        return commitAndMove(v, 1, 0);
+      case "ArrowLeft":
+        if (overwrite || atStart) {
+          stop();
+          return commitAndMove(v, 0, -1);
+        }
+        return;
+      case "ArrowRight":
+        if (overwrite || atEnd) {
+          stop();
+          return commitAndMove(v, 0, 1);
+        }
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      stop();
+      commit(v).then(() => props.onPostPending?.());
     }
   };
 
@@ -229,7 +421,7 @@ export function DataGrid(props: DataGridProps) {
     const items: MenuItem[] = [
       ...extra,
       ...(extra.length ? [{ separator: true }] : []),
-      { label: "Copy value", shortcut: n > 1 ? undefined : "Ctrl+C", onClick: () => copy(rows[r][c] ?? "") },
+      { label: "Copy value", shortcut: n > 1 ? undefined : "Ctrl+C", onClick: () => copy(val(r, c) ?? "") },
       { label: `Copy ${what} (tab separated)`, shortcut: n > 1 ? "Ctrl+C" : undefined, onClick: () => copy(asTsv(target)) },
       { label: `Copy ${what} as CSV`, onClick: () => copy(toCsv(columns, target.map((i) => rows[i]))) },
       { label: "Copy column name", onClick: () => copy(columns[c]) },
@@ -275,11 +467,11 @@ export function DataGrid(props: DataGridProps) {
     visibleRows.push(
       <div
         key={r}
-        className={"grid-row" + (rowSelected ? " selected" : "") + (r % 2 ? " odd" : "")}
-        style={{ top: HEADER_H + r * ROW_H, width: totalW }}
+        className={"grid-row" + (rowSelected ? " selected" : "") + (r % 2 ? " odd" : "") + (r === props.newRowIndex ? " new-row" : "")}
+        style={{ top: headH + r * ROW_H, width: totalW }}
       >
         <div
-          className={"grid-rownum" + (rowSelected ? " picked" : "")}
+          className={"grid-rownum" + (rowSelected ? " picked" : "") + (pending?.r === r && Object.keys(pending.values).some((c) => isDirty(r, +c)) ? " pending" : "")}
           style={{ width: ROWNUM_W }}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
@@ -291,21 +483,23 @@ export function DataGrid(props: DataGridProps) {
           }}
         >
           <input type="checkbox" className="row-check" checked={rowSelected} readOnly tabIndex={-1} />
-          <span>{rowNumberOffset + r + 1}</span>
+          <span>{r === props.newRowIndex ? "new" : rowNumberOffset + r + 1}</span>
         </div>
-        {row.map((v, c) => {
+        {row.map((_, c) => {
+          const v = val(r, c);
           const isSel = isCurrent && sel?.c === c;
           const isEditing = editing?.r === r && editing.c === c;
           return (
             <div
               key={c}
-              className={"grid-cell" + (isSel ? " active" : "") + (v === null ? " null" : "")}
+              className={"grid-cell" + (isSel ? " active" : "") + (v === null ? " null" : "") + (isDirty(r, c) ? " dirty" : "")}
               style={{ left: offsets[c], width: widths[c] }}
               onMouseDown={(e) => {
                 if (e.button !== 0) return;
                 if (e.shiftKey) e.preventDefault(); // no text selection on Shift-click
                 selectCell(r, c, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
               }}
+              data-cell={`${r}:${c}`}
               onDoubleClick={() => startEdit(r, c)}
               onContextMenu={(e) => cellMenu(e, r, c)}
               title={v !== null && v.length > 40 ? v.slice(0, 2000) : undefined}
@@ -316,16 +510,24 @@ export function DataGrid(props: DataGridProps) {
                   autoFocus
                   value={editing.value}
                   onChange={(e) => setEditing({ ...editing, value: e.target.value })}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") commit(editing.value);
-                    if (e.key === "Escape") {
-                      setEditing(null);
-                      scrollRef.current?.focus();
-                    }
-                  }}
-                  onBlur={() => setEditing(null)}
+                  onKeyDown={onEditorKey}
+                  onFocus={(e) => editing.mode === "overwrite" && e.currentTarget.setSelectionRange(editing.value.length, editing.value.length)}
+                  onBlur={(e) => commit(e.currentTarget.value)}
                 />
+              ) : null}
+              {isSel && !isEditing && kindOf(c) && (
+                <button
+                  className="cell-pick"
+                  title={kindOf(c) === "date" ? "Pick a date (F4)" : "Pick a date and time (F4)"}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={() => openPicker(r, c)}
+                >
+                  …
+                </button>
+              )}
+              {isEditing ? null : r === props.newRowIndex && !(pending?.r === r && c in pending.values) ? (
+                <span className="default-val">(Default)</span>
               ) : v === null ? (
                 "NULL"
               ) : (
@@ -346,8 +548,8 @@ export function DataGrid(props: DataGridProps) {
       onKeyDown={onKeyDown}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >
-      <div style={{ height: HEADER_H + rows.length * ROW_H, width: totalW, position: "relative" }}>
-        <div className="grid-header" style={{ width: totalW, height: HEADER_H }}>
+      <div style={{ height: headH + rows.length * ROW_H, width: totalW, position: "relative" }}>
+        <div className={"grid-header" + (props.columnTypes ? " typed" : "")} style={{ width: totalW, height: headH }}>
           <div className="grid-rownum grid-corner" style={{ width: ROWNUM_W }} title={picked.size ? `${picked.size} selected` : "Select all"}>
             <input
               ref={cornerRef}
@@ -365,9 +567,16 @@ export function DataGrid(props: DataGridProps) {
               className={"grid-hcell" + (onSort ? " sortable" : "")}
               style={{ left: offsets[c], width: widths[c] }}
               onClick={() => onSort?.(name)}
-              title={name}
+              title={props.columnTypes?.[c] ? `${name}\n${props.columnTypes[c]}` : name}
             >
-              <span className="hcell-name">{name}</span>
+              {props.columnTypes ? (
+                <span className="hcell-stack">
+                  <span className="hcell-name">{name}</span>
+                  <span className="hcell-type">{props.columnTypes[c] ?? ""}</span>
+                </span>
+              ) : (
+                <span className="hcell-name">{name}</span>
+              )}
               {sort?.column === name && <span className="sort-arrow">{sort.desc ? "▼" : "▲"}</span>}
               <div className="col-resizer" onMouseDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} />
             </div>
@@ -377,6 +586,23 @@ export function DataGrid(props: DataGridProps) {
         {rows.length === 0 && <div className="grid-empty">No rows</div>}
       </div>
       {menu.element}
+      {picker && (
+        <DatePicker
+          kind={kindOf(picker.c) ?? "datetime"}
+          value={val(picker.r, picker.c)}
+          anchor={picker.anchor}
+          onClose={() => {
+            setPicker(null);
+            scrollRef.current?.focus();
+          }}
+          onPick={(v) => {
+            const { r, c } = picker;
+            setPicker(null);
+            scrollRef.current?.focus();
+            if (v !== val(r, c)) onCommitEdit?.(r, c, v);
+          }}
+        />
+      )}
     </div>
   );
 }
