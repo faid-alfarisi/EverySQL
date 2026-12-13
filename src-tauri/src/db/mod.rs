@@ -1,10 +1,12 @@
 //! Database sessions: one live connection per (connection profile, database).
 
+mod http;
 mod mssql;
 mod mysql;
 mod oracle;
 mod postgres;
 mod sqlite;
+mod ssh;
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -43,6 +45,50 @@ pub struct ConnectionConfig {
     pub color: String,
     /// Sidebar folder, "" for top level. Nested folders use "a/b".
     pub folder: String,
+
+    // ----- SSH tunnel: the database host/port are reached from the SSH server -----
+    pub ssh_enabled: bool,
+    pub ssh_host: String,
+    /// 0 = 22.
+    pub ssh_port: u16,
+    pub ssh_user: String,
+    /// "password" or "key".
+    pub ssh_auth: String,
+    /// Private key file (OpenSSH / PEM), for `ssh_auth = "key"`.
+    pub ssh_key_file: String,
+    /// Secrets travel like `password`: in from the UI, out only to connect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_passphrase: Option<String>,
+
+    // ----- HTTP tunnel: Navicat-compatible ntunnel_mysql.php / ntunnel_pgsql.php -----
+    pub http_enabled: bool,
+    pub http_url: String,
+    /// Send queries base64 encoded (gets past some web application firewalls).
+    pub http_base64: bool,
+    /// HTTP basic authentication in front of the script, if any.
+    pub http_user: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_password: Option<String>,
+}
+
+/// The secret fields of a profile, by their JSON names.
+pub const SECRET_FIELDS: [&str; 3] = ["sshPassword", "sshPassphrase", "httpPassword"];
+
+impl ConnectionConfig {
+    pub fn secret_mut(&mut self, name: &str) -> Option<&mut Option<String>> {
+        match name {
+            "sshPassword" => Some(&mut self.ssh_password),
+            "sshPassphrase" => Some(&mut self.ssh_passphrase),
+            "httpPassword" => Some(&mut self.http_password),
+            _ => None,
+        }
+    }
+    /// The profile without any password, as the UI sees it.
+    pub fn without_secrets(self) -> ConnectionConfig {
+        ConnectionConfig { password: None, ssh_password: None, ssh_passphrase: None, http_password: None, ..self }
+    }
 }
 
 impl ConnectionConfig {
@@ -84,12 +130,31 @@ impl QueryResult {
     }
 }
 
-pub enum Session {
+enum Kind {
     Mysql(mysql::MysqlSession),
     Postgres(postgres::PgSession),
     Sqlite(sqlite::SqliteSession),
     Mssql(mssql::MssqlSession),
     Oracle(oracle::OracleSession),
+    /// MySQL / MariaDB / PostgreSQL through an HTTP tunnel script.
+    Http(http::HttpSession, Driver),
+}
+
+pub struct Session {
+    kind: Kind,
+    /// Kept open while the session lives; closed when it is dropped.
+    _ssh: Option<ssh::SshTunnel>,
+}
+
+/// The usual port of each server, when the profile leaves it at 0.
+fn default_port(d: Driver) -> u16 {
+    match d {
+        Driver::Mysql | Driver::Mariadb => 3306,
+        Driver::Postgres => 5432,
+        Driver::Mssql => 1433,
+        Driver::Oracle => 1521,
+        Driver::Sqlite => 0,
+    }
 }
 
 impl Session {
@@ -97,33 +162,60 @@ impl Session {
     /// (for Oracle it selects the current schema).
     pub async fn connect(cfg: &ConnectionConfig, database: Option<&str>) -> DbResult<Session> {
         let db = database.filter(|d| !d.is_empty());
-        Ok(match cfg.driver()? {
-            Driver::Mysql | Driver::Mariadb => Session::Mysql(mysql::MysqlSession::connect(cfg, db).await?),
-            Driver::Postgres => Session::Postgres(postgres::PgSession::connect(cfg, db).await?),
-            Driver::Sqlite => Session::Sqlite(sqlite::SqliteSession::connect(cfg).await?),
-            Driver::Mssql => Session::Mssql(mssql::MssqlSession::connect(cfg, db).await?),
-            Driver::Oracle => Session::Oracle(oracle::OracleSession::connect(cfg, db).await?),
-        })
+        let driver = cfg.driver()?;
+        if driver != Driver::Sqlite && cfg.http_enabled {
+            if cfg.ssh_enabled {
+                return Err("Use either the SSH tunnel or the HTTP tunnel, not both".into());
+            }
+            if !matches!(driver, Driver::Mysql | Driver::Mariadb | Driver::Postgres) {
+                return Err("The HTTP tunnel works with MySQL, MariaDB and PostgreSQL only".into());
+            }
+            let s = http::HttpSession::connect(cfg, db, default_port(driver)).await?;
+            return Ok(Session { kind: Kind::Http(s, driver), _ssh: None });
+        }
+
+        // With an SSH tunnel the driver connects to a local port instead.
+        let mut tunnel = None;
+        let routed;
+        let cfg = if driver != Driver::Sqlite && cfg.ssh_enabled {
+            let host = if cfg.host.trim().is_empty() { "127.0.0.1" } else { cfg.host.trim() };
+            let port = if cfg.port == 0 { default_port(driver) } else { cfg.port };
+            let t = ssh::SshTunnel::open(cfg, host, port).await?;
+            routed = ConnectionConfig { host: "127.0.0.1".into(), port: t.local_port, ..cfg.clone() };
+            tunnel = Some(t);
+            &routed
+        } else {
+            cfg
+        };
+
+        let kind = match driver {
+            Driver::Mysql | Driver::Mariadb => Kind::Mysql(mysql::MysqlSession::connect(cfg, db).await?),
+            Driver::Postgres => Kind::Postgres(postgres::PgSession::connect(cfg, db).await?),
+            Driver::Sqlite => Kind::Sqlite(sqlite::SqliteSession::connect(cfg).await?),
+            Driver::Mssql => Kind::Mssql(mssql::MssqlSession::connect(cfg, db).await?),
+            Driver::Oracle => Kind::Oracle(oracle::OracleSession::connect(cfg, db).await?),
+        };
+        Ok(Session { kind, _ssh: tunnel })
     }
 
     /// True if the underlying connection is known to be dead.
     pub fn is_closed(&self) -> bool {
-        match self {
-            Session::Postgres(s) => s.is_closed(),
+        match &self.kind {
+            Kind::Postgres(s) => s.is_closed(),
             _ => false,
         }
     }
 
     pub async fn server_version(&self) -> DbResult<String> {
-        match self {
-            Session::Oracle(s) => s.server_version().await,
+        match &self.kind {
+            Kind::Oracle(s) => s.server_version().await,
             _ => {
-                let sql = match self {
-                    Session::Mysql(_) => "SELECT VERSION()",
-                    Session::Postgres(_) => "SELECT version()",
-                    Session::Sqlite(_) => "SELECT 'SQLite ' || sqlite_version()",
-                    Session::Mssql(_) => "SELECT @@VERSION",
-                    Session::Oracle(_) => unreachable!(),
+                let sql = match &self.kind {
+                    Kind::Mysql(_) | Kind::Http(_, Driver::Mysql | Driver::Mariadb) => "SELECT VERSION()",
+                    Kind::Postgres(_) | Kind::Http(..) => "SELECT version()",
+                    Kind::Sqlite(_) => "SELECT 'SQLite ' || sqlite_version()",
+                    Kind::Mssql(_) => "SELECT @@VERSION",
+                    Kind::Oracle(_) => unreachable!(),
                 };
                 let r = self.run(sql, 1).await?.remove(0);
                 Ok(r
@@ -137,12 +229,13 @@ impl Session {
 
     /// Runs exactly one statement.
     async fn run(&self, sql: &str, max_rows: usize) -> DbResult<Vec<QueryResult>> {
-        match self {
-            Session::Mysql(s) => s.execute(sql, max_rows).await,
-            Session::Postgres(s) => s.execute(sql, max_rows).await,
-            Session::Sqlite(s) => s.execute(sql, max_rows).await,
-            Session::Mssql(s) => s.execute(sql, max_rows).await,
-            Session::Oracle(s) => s.execute(sql, max_rows).await,
+        match &self.kind {
+            Kind::Mysql(s) => s.execute(sql, max_rows).await,
+            Kind::Postgres(s) => s.execute(sql, max_rows).await,
+            Kind::Sqlite(s) => s.execute(sql, max_rows).await,
+            Kind::Mssql(s) => s.execute(sql, max_rows).await,
+            Kind::Oracle(s) => s.execute(sql, max_rows).await,
+            Kind::Http(s, _) => s.execute(sql, max_rows).await,
         }
         .map(|mut v| {
             if v.is_empty() {

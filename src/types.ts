@@ -15,7 +15,27 @@ export interface ConnectionConfig {
   color: string;
   /** Sidebar folder path such as "Work/Clients"; "" = top level. */
   folder: string;
+
+  /** SSH tunnel: host/port above are then as seen from the SSH server. */
+  sshEnabled: boolean;
+  sshHost: string;
+  sshPort: number;
+  sshUser: string;
+  sshAuth: "password" | "key";
+  sshKeyFile: string;
+  /** Secrets, like `password`: only sent when typed; `""` clears the saved one. */
+  sshPassword?: string;
+  sshPassphrase?: string;
+
+  /** HTTP tunnel through Navicat's ntunnel_mysql.php / ntunnel_pgsql.php. */
+  httpEnabled: boolean;
+  httpUrl: string;
+  httpBase64: boolean;
+  httpUser: string;
+  httpPassword?: string;
 }
+
+export type SecretField = "password" | "sshPassword" | "sshPassphrase" | "httpPassword";
 
 export interface FileSummary {
   total: number;

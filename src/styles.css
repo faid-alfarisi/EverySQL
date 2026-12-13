@@ -494,3 +494,14 @@ input.full { width: 100%; }
 .test-result.err { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); color: var(--danger); }
 .check-line { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .export-list { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 10px; margin: 6px 0 10px; }
+
+/* ---------- connection dialog tabs ---------- */
+.conn-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.conn-tab { border: 0; background: none; color: var(--muted); padding: 6px 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; display: flex; align-items: center; gap: 6px; font: inherit; }
+.conn-tab:hover { color: var(--text); }
+.conn-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.tunnel-on { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.form-sub { display: contents; border: 0; margin: 0; padding: 0; }
+.form-sub:disabled > * { opacity: 0.5; }
+.form .hint { margin: 0; }
+.tunnel-hint { color: var(--accent); }

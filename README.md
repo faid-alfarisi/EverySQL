@@ -8,7 +8,9 @@ Supported databases: **MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle,
 ## Features
 
 - Saved connections, grouped in **folders**. Nest folders with `/` (e.g. `Clients/Acme`). Drag connections and folders to move them, or right-click → *Move to folder…*.
-- **Portable**: all connections and folders live in one file, `everysql-connections.json`, next to the executable (see below).
+- **Portable**: connections, folders and settings live in one JSON file named after the executable (`EverySQL.exe` → `EverySQL.json`), next to it (see below).
+- **SSH tunnel** (password or private key) and **HTTP tunnel** for MySQL, MariaDB and PostgreSQL. The HTTP tunnel works with the `ntunnel_mysql.php` / `ntunnel_pgsql.php` scripts Navicat uses, so servers already set up for Navicat work as they are.
+- Menu bar, **Settings** (theme Auto/Light/Dark, page size, font size, ...), and **export / import** of connections.
 - Object tree: connection → database (Oracle: schema) → schema (PostgreSQL/SQL Server) → tables and views, with a filter box.
 - Query editor (CodeMirror) with per-dialect syntax highlighting and table-name autocompletion.
   - `Ctrl+Enter` / `F5` runs the selection, or the whole editor if nothing is selected, one statement at a time.
@@ -26,26 +28,29 @@ Supported databases: **MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle,
 - **Copy table to…**: right-click a table. Copies to another database, on the same or another connection, with or without rows.
   - When source and target are on the same server, the rows are copied by the server itself.
   - Between different database types, column types are converted.
-- Light and dark theme follow the OS.
+- Light and dark theme: follow the OS (Auto), or pick one in Tools › Settings.
 
 ## Portable mode
 
-The connection list is stored in one file, `everysql-connections.json`, in the same folder as the program:
+Connections, folders and settings are stored in one file named after the program, in the same folder as the program:
 
 | | |
 |---|---|
-| Windows | next to `EverySQL.exe` |
-| macOS | next to `EverySQL.app` |
-| Linux | next to the `.AppImage` |
+| Windows | `EverySQL.json` next to `EverySQL.exe` |
+| macOS | `EverySQL.json` next to `EverySQL.app` |
+| Linux | `<name>.json` next to the `.AppImage` |
 
 Copy the folder to another computer or a USB stick and the connections come along.
-In portable mode, **passwords are saved in that file as plain text**, so keep the folder somewhere private.
+Copies of the program under other names in the same folder (`EverySQL Work.exe`, `EverySQL Home.exe`) each keep their own file and settings.
+An `everysql-connections.json` from before 1.0 is copied to the new name on first start.
+
+Passwords (database, SSH and HTTP) are **encrypted** in that file with AES-256-GCM. The key is built into EverySQL so the file still works on another computer, which means anyone with EverySQL can use it: keep the folder private.
 
 If the program's folder isn't writable (e.g. installed under `Program Files`), EverySQL falls back to the per-user config folder.
 In that case passwords go to the OS keychain.
 The top-right corner of the window shows which file is in use.
 
-For a portable Windows build, take `src-tauri/target/release/everysql.exe` after `npm run tauri build`. It's a single file and only needs WebView2, which ships with Windows 10/11.
+For a portable Windows build, run `build.bat portable` and take `release\EverySQL.exe`. It's a single file and only needs WebView2, which ships with Windows 10/11.
 
 ## Prerequisites
 
@@ -70,13 +75,19 @@ npm install
 npm run tauri dev
 ```
 
-## Build installers
+## Build
 
 ```powershell
-npm run tauri build
+.\build.bat            # Windows: EverySQL.exe + MSI and setup.exe installers
+.\build.bat portable   # Windows: EverySQL.exe only
 ```
 
-Output goes to `src-tauri/target/release/bundle/`: `.msi`/`.exe` on Windows, `.dmg`/`.app` on macOS, `.deb`/`.rpm`/`.AppImage` on Linux.
+```sh
+./build.sh             # Linux: AppImage, .deb, .rpm; macOS: .app, .dmg
+./build.sh portable    # the bare executable only
+```
+
+Everything ends up in `release/` (not committed).
 Tauri does not cross-compile desktop bundles, so build each platform on that platform (or in CI, e.g. with `tauri-apps/tauri-action` on GitHub Actions).
 
 ## Tests
@@ -85,6 +96,8 @@ Tauri does not cross-compile desktop bundles, so build each platform on that pla
 cd src-tauri
 cargo test
 ```
+
+`cargo test -- --ignored` also runs the SSH tunnel test (needs `ssh-keygen`) and, with `EVERYSQL_TEST_TUNNEL` set to a URL folder serving the tunnel scripts, the HTTP tunnel test.
 
 ## Layout
 
@@ -96,10 +109,11 @@ src/                     React UI
   components/            Sidebar, QueryTab, TableTab, DataGrid, ResultsPanel, ConnectionDialog
 src-tauri/src/
   lib.rs                 Tauri commands and the session cache
-  config.rs              saved connections + keychain
+  config.rs              saved connections, settings, export/import
+  secret.rs              password encryption
   split.rs               SQL statement splitter
   db/                    one module per driver: mysql_async, tokio-postgres, rusqlite,
-                         tiberius (SQL Server), oracle (ODPI-C)
+                         tiberius (SQL Server), oracle (ODPI-C); ssh.rs and http.rs tunnels
 ```
 
 The backend runs SQL and returns rows as text. All dialect-specific SQL lives in `src/dialect.ts`.
@@ -107,6 +121,8 @@ The backend runs SQL and returns rows as text. All dialect-specific SQL lives in
 ## Notes and limits
 
 - With "Use SSL/TLS" turned on, connections are encrypted but the server certificate is **not verified** (same as `sslmode=require`).
+- SSH tunnel: the server's host key is not checked against a known list (Navicat doesn't either).
+- HTTP tunnel: every request is a new database connection on the web server, so session state (variables, an open transaction) only lasts within one run.
 - SQL Server: leave the user name empty to use Windows authentication (Windows only).
 - Statements in a query tab run in autocommit mode. `BEGIN`/`COMMIT` work within one tab's session.
 - Running queries can't be cancelled yet.

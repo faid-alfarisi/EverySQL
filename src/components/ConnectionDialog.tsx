@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ConnectionConfig, Driver } from "../types";
+import type { ConnectionConfig, Driver, SecretField } from "../types";
 import { DRIVERS, driverInfo } from "../dialect";
 import { api, errorText } from "../api";
 
@@ -17,8 +17,32 @@ export function emptyConnection(driver: Driver = "mysql"): ConnectionConfig {
     ssl: false,
     color: "",
     folder: "",
+    sshEnabled: false,
+    sshHost: "",
+    sshPort: 22,
+    sshUser: "root",
+    sshAuth: "password",
+    sshKeyFile: "",
+    httpEnabled: false,
+    httpUrl: "",
+    httpBase64: false,
+    httpUser: "",
   };
 }
+
+/** Fills tunnel fields missing from profiles saved by older versions. */
+function withDefaults(c: ConnectionConfig): ConnectionConfig {
+  const d = emptyConnection(c.driver);
+  const out = { ...c };
+  for (const k of ["sshEnabled", "sshHost", "sshPort", "sshUser", "sshAuth", "sshKeyFile", "httpEnabled", "httpUrl", "httpBase64", "httpUser"] as const) {
+    if (out[k] === undefined || out[k] === null || (k === "sshPort" && !out.sshPort) || (k === "sshAuth" && !out.sshAuth)) {
+      (out as Record<string, unknown>)[k] = d[k];
+    }
+  }
+  return out;
+}
+
+type Tab = "general" | "ssh" | "http";
 
 export function ConnectionDialog({
   initial,
@@ -32,9 +56,19 @@ export function ConnectionDialog({
   onSaved: (c: ConnectionConfig) => void;
 }) {
   const isNew = !initial.id;
-  const [c, setC] = useState<ConnectionConfig>(initial);
-  const [password, setPassword] = useState<string>("");
-  const [passwordTouched, setPasswordTouched] = useState(false);
+  const [c, setC] = useState<ConnectionConfig>(() => withDefaults(initial));
+  const [tab, setTab] = useState<Tab>("general");
+  /** Secrets the user typed this time; untouched ones keep the saved value. */
+  const [secrets, setSecrets] = useState<Partial<Record<SecretField, string>>>({});
+  const secretInput = (field: SecretField, placeholder = "") => (
+    <input
+      type="password"
+      value={secrets[field] ?? ""}
+      placeholder={isNew ? placeholder : "unchanged (leave empty to keep the saved one)"}
+      onChange={(e) => setSecrets((x) => ({ ...x, [field]: e.target.value }))}
+      autoComplete="new-password"
+    />
+  );
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -62,8 +96,10 @@ export function ConnectionDialog({
       name: c.name.trim() || defaultName(c),
       folder: c.folder.trim().replace(/^\/+|\/+$/g, ""),
     };
-    if (passwordTouched) out.password = password;
-    else delete out.password;
+    for (const f of ["password", "sshPassword", "sshPassphrase", "httpPassword"] as const) {
+      if (secrets[f] !== undefined) out[f] = secrets[f];
+      else delete out[f];
+    }
     return out;
   };
 
@@ -89,6 +125,14 @@ export function ConnectionDialog({
       setSaving(false);
     }
   };
+
+  const browseKey = async () => {
+    const path = await open({ filters: [{ name: "Private key", extensions: ["*"] }] });
+    if (typeof path === "string") set({ sshKeyFile: path });
+  };
+
+  const httpSupported = ["mysql", "mariadb", "postgres"].includes(c.driver);
+  const tunnelScript = c.driver === "postgres" ? "ntunnel_pgsql.php" : "ntunnel_mysql.php";
 
   const browse = async (create: boolean) => {
     const filters = [
@@ -127,6 +171,24 @@ export function ConnectionDialog({
           ))}
         </div>
 
+        {!sqlite && (
+          <div className="conn-tabs">
+            {(
+              [
+                ["general", "General", false],
+                ["ssh", "SSH", c.sshEnabled],
+                ["http", "HTTP", c.httpEnabled],
+              ] as const
+            ).map(([id, label, on]) => (
+              <button type="button" key={id} className={"conn-tab" + (tab === id ? " active" : "")} onClick={() => setTab(id)}>
+                {label}
+                {on && <span className="tunnel-on" title="Tunnel on" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {(sqlite || tab === "general") && (
         <div className="form">
           <label>Name</label>
           <input value={c.name} placeholder={defaultName(c)} onChange={(e) => set({ name: e.target.value })} autoFocus />
@@ -150,6 +212,15 @@ export function ConnectionDialog({
             </>
           ) : (
             <>
+              {(c.sshEnabled || c.httpEnabled) && (
+                <>
+                  <label />
+                  <p className="hint tunnel-hint">
+                    Through the {c.sshEnabled ? "SSH" : "HTTP"} tunnel: enter the host and port as seen from the{" "}
+                    {c.sshEnabled ? "SSH server" : "web server"}, usually <code>localhost</code>.
+                  </p>
+                </>
+              )}
               <label>Host</label>
               <div className="row">
                 <input value={c.host} onChange={(e) => set({ host: e.target.value })} spellCheck={false} />
@@ -166,15 +237,7 @@ export function ConnectionDialog({
               />
 
               <label>Password</label>
-              <input
-                type="password"
-                value={password}
-                placeholder={isNew ? "" : "unchanged (leave empty to keep the saved password)"}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setPasswordTouched(true);
-                }}
-              />
+              {secretInput("password")}
 
               <label>{c.driver === "oracle" ? "Service name" : "Database"}</label>
               <input
@@ -192,6 +255,99 @@ export function ConnectionDialog({
             </>
           )}
         </div>
+        )}
+
+        {!sqlite && tab === "ssh" && (
+          <div className="form">
+            <label />
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={c.sshEnabled}
+                onChange={(e) => set({ sshEnabled: e.target.checked, ...(e.target.checked ? { httpEnabled: false } : {}) })}
+              />
+              Use SSH tunnel
+            </label>
+            <fieldset className="form-sub" disabled={!c.sshEnabled}>
+              <label>Host</label>
+              <div className="row">
+                <input value={c.sshHost} onChange={(e) => set({ sshHost: e.target.value })} placeholder="ssh.example.com" spellCheck={false} />
+                <span className="muted">Port</span>
+                <input className="port" type="number" value={c.sshPort || ""} onChange={(e) => set({ sshPort: Number(e.target.value) || 0 })} />
+              </div>
+              <label>User name</label>
+              <input value={c.sshUser} onChange={(e) => set({ sshUser: e.target.value })} spellCheck={false} />
+              <label>Authentication</label>
+              <div className="segmented">
+                <button type="button" className={c.sshAuth !== "key" ? "active" : ""} onClick={() => set({ sshAuth: "password" })}>
+                  Password
+                </button>
+                <button type="button" className={c.sshAuth === "key" ? "active" : ""} onClick={() => set({ sshAuth: "key" })}>
+                  Public key
+                </button>
+              </div>
+              {c.sshAuth === "key" ? (
+                <>
+                  <label>Private key</label>
+                  <div className="row">
+                    <input value={c.sshKeyFile} onChange={(e) => set({ sshKeyFile: e.target.value })} placeholder="C:\Users\you\.ssh\id_ed25519" spellCheck={false} />
+                    <button type="button" className="btn" onClick={browseKey}>Browse…</button>
+                  </div>
+                  <label>Passphrase</label>
+                  {secretInput("sshPassphrase", "if the key has one")}
+                </>
+              ) : (
+                <>
+                  <label>Password</label>
+                  {secretInput("sshPassword")}
+                </>
+              )}
+            </fieldset>
+            <label />
+            <p className="hint">
+              EverySQL logs in to the SSH server and reaches the database from there. On the General tab, use the database host as the SSH server sees it (usually <code>localhost</code>).
+            </p>
+          </div>
+        )}
+
+        {!sqlite && tab === "http" && (
+          <div className="form">
+            <label />
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={c.httpEnabled}
+                disabled={!httpSupported && !c.httpEnabled}
+                onChange={(e) => set({ httpEnabled: e.target.checked, ...(e.target.checked ? { sshEnabled: false } : {}) })}
+              />
+              Use HTTP tunnel
+            </label>
+            {!httpSupported ? (
+              <>
+                <label />
+                <p className="hint">The HTTP tunnel works with MySQL, MariaDB and PostgreSQL.</p>
+              </>
+            ) : (
+              <fieldset className="form-sub" disabled={!c.httpEnabled}>
+                <label>Tunnel URL</label>
+                <input value={c.httpUrl} onChange={(e) => set({ httpUrl: e.target.value })} placeholder={`https://example.com/${tunnelScript}`} spellCheck={false} />
+                <label />
+                <label className="check">
+                  <input type="checkbox" checked={c.httpBase64} onChange={(e) => set({ httpBase64: e.target.checked })} />
+                  Encode outgoing queries with base64
+                </label>
+                <label>HTTP user</label>
+                <input value={c.httpUser} onChange={(e) => set({ httpUser: e.target.value })} placeholder="only if the URL asks for a login" spellCheck={false} />
+                <label>HTTP password</label>
+                {secretInput("httpPassword")}
+              </fieldset>
+            )}
+            <label />
+            <p className="hint">
+              Uses the same <code>{tunnelScript}</code> script as Navicat, placed on your web server. Each request opens a new database connection, so a transaction only lasts within one run.
+            </p>
+          </div>
+        )}
 
         {c.driver === "oracle" && (
           <p className="hint">Oracle needs Oracle Instant Client installed on this computer.</p>

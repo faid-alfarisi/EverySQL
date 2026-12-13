@@ -1,22 +1,27 @@
 //! Saved connection profiles, kept in one JSON file.
 //!
-//! Portable mode (the default): `everysql-connections.json` sits next to the
-//! executable and holds everything, passwords included (encrypted, see
-//! `secret.rs`), plus the app settings, so the folder can be copied to
-//! another machine as is.
+//! Portable mode (the default): a JSON file named after the executable
+//! (`EverySQL.exe` → `EverySQL.json`) sits next to it and holds everything,
+//! passwords included (encrypted, see `secret.rs`), plus the app settings, so
+//! the folder can be copied to another machine as is. Copies of the exe under
+//! other names in the same folder each get their own file.
 //!
 //! If that folder is not writable (for example Program Files or a read-only
 //! AppImage), the file goes to the per-user config folder instead and
 //! passwords go to the OS keychain.
 
-use crate::db::{ConnectionConfig, DbResult};
+use crate::db::{ConnectionConfig, DbResult, SECRET_FIELDS};
+use std::collections::BTreeMap;
 use crate::secret;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const KEYRING_SERVICE: &str = "EverySQL";
-pub const PORTABLE_FILE: &str = "everysql-connections.json";
+/// The file name used before 1.0; carried over to the new name on first run.
+pub const OLD_PORTABLE_FILE: &str = "everysql-connections.json";
+#[cfg(test)]
+pub const PORTABLE_FILE: &str = "EverySQL.json";
 
 #[derive(Serialize, Deserialize, Default)]
 struct Store {
@@ -46,6 +51,9 @@ struct StoredConnection {
     /// older files may still hold plain text, which is encrypted on the next save.
     #[serde(default, rename = "savedPassword", alias = "plain_password", skip_serializing_if = "Option::is_none")]
     saved_password: Option<String>,
+    /// Tunnel passwords (sshPassword, sshPassphrase, httpPassword), always encrypted.
+    #[serde(default, rename = "savedSecrets", skip_serializing_if = "BTreeMap::is_empty")]
+    secrets: BTreeMap<String, String>,
 }
 
 impl StoredConnection {
@@ -54,6 +62,28 @@ impl StoredConnection {
     }
     fn set_password(&mut self, pw: Option<String>) {
         self.saved_password = pw.map(|p| secret::encrypt(&p));
+    }
+    /// Copies the tunnel secrets into `cfg` (decrypted).
+    fn fill_secrets(&self, cfg: &mut ConnectionConfig) -> DbResult<()> {
+        for (name, enc) in &self.secrets {
+            if let Some(slot) = cfg.secret_mut(name) {
+                *slot = Some(secret::decrypt(enc)?);
+            }
+        }
+        Ok(())
+    }
+    /// Takes the tunnel secrets out of `cfg` into the encrypted map:
+    /// `None` keeps the saved one, `Some("")` removes it.
+    fn take_secrets(&mut self, cfg: &mut ConnectionConfig) {
+        for name in SECRET_FIELDS {
+            if let Some(v) = cfg.secret_mut(name).and_then(Option::take) {
+                if v.is_empty() {
+                    self.secrets.remove(name);
+                } else {
+                    self.secrets.insert(name.to_string(), secret::encrypt(&v));
+                }
+            }
+        }
     }
 }
 
@@ -75,10 +105,13 @@ impl ConfigStore {
     pub fn new(user_config_dir: PathBuf) -> Self {
         let legacy = user_config_dir.join("connections.json");
         if let Some(dir) = portable_dir() {
-            let path = dir.join(PORTABLE_FILE);
+            let path = dir.join(format!("{}.json", exe_stem()));
             if path.exists() || can_create(&path) {
                 let store = ConfigStore { path, portable: true, lock: Mutex::new(()) };
-                if !store.path.exists() && legacy.exists() {
+                let old = dir.join(OLD_PORTABLE_FILE);
+                if !store.path.exists() && old.exists() {
+                    let _ = std::fs::copy(&old, &store.path);
+                } else if !store.path.exists() && legacy.exists() {
                     store.migrate_from(&legacy);
                 }
                 store.encrypt_plain_passwords();
@@ -141,7 +174,7 @@ impl ConfigStore {
         self.load()
             .connections
             .into_iter()
-            .map(|c| ConnectionConfig { password: None, ..c.config })
+            .map(|c| c.config.without_secrets())
             .collect()
     }
 
@@ -154,8 +187,9 @@ impl ConfigStore {
             .find(|c| c.config.id == id)
             .ok_or_else(|| format!("Connection {id} not found"))?;
         let saved = stored.password()?;
-        let mut cfg = stored.config;
+        let mut cfg = stored.config.clone();
         cfg.password = saved.or_else(|| if self.portable { None } else { get_secret(id) });
+        stored.fill_secrets(&mut cfg)?;
         Ok(cfg)
     }
 
@@ -181,8 +215,10 @@ impl ConfigStore {
         let mut entry = StoredConnection {
             config: cfg.clone(),
             saved_password: existing.and_then(|i| store.connections[i].saved_password.clone()),
+            secrets: existing.map(|i| store.connections[i].secrets.clone()).unwrap_or_default(),
         };
-        entry.config.password = None;
+        entry.take_secrets(&mut cfg);
+        entry.config = cfg.clone().without_secrets();
 
         if let Some(pw) = cfg.password.take() {
             entry.saved_password = None;
@@ -200,7 +236,7 @@ impl ConfigStore {
             None => store.connections.push(entry),
         }
         self.save(&store)?;
-        Ok(cfg)
+        Ok(cfg.without_secrets())
     }
 
     /// Moves connections to a folder ("" = top level).
@@ -301,9 +337,12 @@ impl ConfigStore {
             if ids.is_some_and(|ids| !ids.contains(&c.config.id)) {
                 continue;
             }
-            let pw = if include_passwords { self.get(&c.config.id)?.password } else { None };
-            let mut e = StoredConnection { config: ConnectionConfig { password: None, ..c.config }, saved_password: None };
-            e.set_password(pw.filter(|p| !p.is_empty()));
+            let mut e = StoredConnection { config: c.config.clone().without_secrets(), saved_password: None, secrets: BTreeMap::new() };
+            if include_passwords {
+                let mut full = self.get(&c.config.id)?;
+                e.set_password(full.password.take().filter(|p| !p.is_empty()));
+                e.take_secrets(&mut full);
+            }
             out.connections.push(e);
         }
         let mut folders: Vec<String> = out.connections.iter().map(|c| c.config.folder.clone()).filter(|f| !f.is_empty()).collect();
@@ -341,7 +380,8 @@ impl ConfigStore {
         }
         for c in incoming.connections {
             let pw = c.password()?;
-            let mut cfg = c.config;
+            let mut cfg = c.config.clone();
+            c.fill_secrets(&mut cfg)?;
             if existing.contains(&cfg.id) {
                 summary.updated += 1;
             } else {
@@ -384,6 +424,23 @@ fn portable_dir() -> Option<PathBuf> {
         }
     }
     Some(dir)
+}
+
+/// The executable's name without extension ("EverySQL", "EverySQL 1", "everysql").
+/// For an AppImage, the AppImage file's name.
+fn exe_stem() -> String {
+    let mut exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+    if cfg!(target_os = "macos") {
+        // Name the file after the .app bundle the user sees, not the binary inside it.
+        if let Some(app) = exe.as_deref().and_then(|e| e.ancestors().find(|p| p.extension().is_some_and(|x| x == "app"))) {
+            exe = Some(app.to_path_buf());
+        }
+    }
+    exe.as_deref()
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "EverySQL".into())
 }
 
 fn can_create(path: &Path) -> bool {
@@ -442,6 +499,45 @@ mod tests {
         assert_eq!(s.get(&c.id).unwrap().password.as_deref(), Some("hunter2"));
         s.upsert(ConnectionConfig { password: Some(String::new()), ..c.clone() }).unwrap();
         assert_eq!(s.get(&c.id).unwrap().password, None);
+    }
+
+    #[test]
+    fn tunnel_secrets_are_encrypted_kept_and_cleared() {
+        let s = temp_store("tunnel");
+        let c = s
+            .upsert(ConnectionConfig {
+                ssh_enabled: true,
+                ssh_password: Some("ssh-pw".into()),
+                ssh_passphrase: Some("kp-77x".into()),
+                http_password: Some("http-pw".into()),
+                ..conn("t", Some("db-pw"))
+            })
+            .unwrap();
+        assert!(c.ssh_password.is_none() && c.password.is_none(), "secrets must not go back to the UI");
+        let text = std::fs::read_to_string(&s.path).unwrap();
+        for secret in ["ssh-pw", "kp-77x", "http-pw", "db-pw"] {
+            assert!(!text.contains(secret), "{secret} stored in plain text");
+        }
+        assert!(s.list()[0].ssh_password.is_none());
+        let full = s.get(&c.id).unwrap();
+        assert_eq!(full.ssh_password.as_deref(), Some("ssh-pw"));
+        assert_eq!(full.ssh_passphrase.as_deref(), Some("kp-77x"));
+        assert_eq!(full.http_password.as_deref(), Some("http-pw"));
+        assert!(full.ssh_enabled);
+
+        // Saving without secrets keeps them; "" clears just that one.
+        s.upsert(ConnectionConfig { ssh_passphrase: Some(String::new()), ..c.clone() }).unwrap();
+        let full = s.get(&c.id).unwrap();
+        assert_eq!(full.ssh_password.as_deref(), Some("ssh-pw"));
+        assert_eq!(full.ssh_passphrase, None);
+
+        // Export with passwords, import elsewhere: tunnel secrets travel too.
+        let file = s.path.with_file_name("e.json");
+        s.export(&file, None, true).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("ssh-pw"));
+        let b = temp_store("tunnel-imp");
+        b.import(&file).unwrap();
+        assert_eq!(b.get(&c.id).unwrap().http_password.as_deref(), Some("http-pw"));
     }
 
     #[test]

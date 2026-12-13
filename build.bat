@@ -38,5 +38,5 @@ echo.
 echo === Done. Files in %OUT%\ ===
 dir /b "%OUT%"
 echo.
-echo EverySQL.exe is portable: it keeps everysql-connections.json next to itself.
+echo EverySQL.exe is portable: it keeps EverySQL.json (named after the exe) next to itself.
 endlocal
