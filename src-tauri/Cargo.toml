@@ -20,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
-mysql_async = "0.37.1"
+mysql_async = { version = "0.37.1", features = ["native-tls-tls", "client_ed25519", "client_parsec"] }
 tokio-postgres = "0.7.19"
 postgres-native-tls = "0.5.3"
 native-tls = "0.2.18"
@@ -48,3 +48,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# mysql_async 0.37.1 with support for the sha256_password login added
+# (search "EverySQL patch" in vendor/mysql_async/src/conn/mod.rs).
+[patch.crates-io]
+mysql_async = { path = "vendor/mysql_async" }

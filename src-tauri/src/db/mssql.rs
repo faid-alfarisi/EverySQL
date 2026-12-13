@@ -90,6 +90,11 @@ fn auth(cfg: &ConnectionConfig) -> AuthMethod {
     if cfg.user.is_empty() {
         return AuthMethod::Integrated;
     }
+    // DOMAIN\user logs in as that Windows account (NTLM).
+    #[cfg(windows)]
+    if cfg.user.contains('\\') {
+        return AuthMethod::windows(&cfg.user, cfg.password.clone().unwrap_or_default());
+    }
     AuthMethod::sql_server(&cfg.user, cfg.password.clone().unwrap_or_default())
 }
 

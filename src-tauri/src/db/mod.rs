@@ -7,6 +7,7 @@ mod oracle;
 mod postgres;
 mod sqlite;
 mod ssh;
+mod tls;
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -42,6 +43,10 @@ pub struct ConnectionConfig {
     /// Database file (SQLite).
     pub file: String,
     pub ssl: bool,
+    /// Client certificate (PEM) for SSL; MySQL, MariaDB and PostgreSQL.
+    pub ssl_cert_file: String,
+    /// Its private key (PEM); empty = the key is in the certificate file.
+    pub ssl_key_file: String,
     pub color: String,
     /// Sidebar folder, "" for top level. Nested folders use "a/b".
     pub folder: String,

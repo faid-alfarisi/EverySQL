@@ -24,6 +24,8 @@ Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...). *
 - Saved connections, grouped in **folders**. Nest folders with `/` (e.g. `Clients/Acme`). Drag connections and folders to move them, or right-click → *Move to folder…*.
 - **Portable**: connections, folders and settings live in one JSON file named after the executable (`EverySQL.exe` → `EverySQL.json`), next to it (see below).
 - **SSH tunnel** (password or private key) and **HTTP tunnel** for MySQL, MariaDB and PostgreSQL. The HTTP tunnel works with the `ntunnel_mysql.php` / `ntunnel_pgsql.php` scripts Navicat uses, so servers already set up for Navicat work as they are.
+- **Logins**: MySQL `caching_sha2_password`, `mysql_native_password`, `sha256_password`, plain-text (LDAP/PAM, only over SSL or SSH) and pre-4.1 passwords; MariaDB `ed25519`, `parsec` and PAM; PostgreSQL password, MD5 and SCRAM-SHA-256; SQL Server logins, your Windows login (empty user) or another Windows account (`DOMAIN\user`).
+- **SSL client certificates** (PEM) for MySQL, MariaDB and PostgreSQL, for servers that require one (`REQUIRE X509`, `clientcert`).
 - Menu bar, **Settings** (theme Auto/Light/Dark, page size, font size, ...), and **export / import** of connections.
 - Object tree: connection → database (Oracle: schema) → schema (PostgreSQL/SQL Server) → tables and views, with a filter box.
 - Query editor (CodeMirror) with per-dialect syntax highlighting and table-name autocompletion.

@@ -12,6 +12,10 @@ export interface ConnectionConfig {
   database: string;
   file: string;
   ssl: boolean;
+  /** Client certificate (PEM) for SSL: MySQL, MariaDB, PostgreSQL. */
+  sslCertFile: string;
+  /** Its key (PEM); "" = the key is in the certificate file. */
+  sslKeyFile: string;
   color: string;
   /** Sidebar folder path such as "Work/Clients"; "" = top level. */
   folder: string;

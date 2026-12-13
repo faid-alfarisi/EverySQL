@@ -26,11 +26,12 @@ impl PgSession {
 
         let client = if cfg.ssl {
             // Like libpq's sslmode=require: encrypt, but do not verify the certificate.
-            let tls = native_tls::TlsConnector::builder()
-                .danger_accept_invalid_certs(true)
-                .danger_accept_invalid_hostnames(true)
-                .build()
-                .map_err(err)?;
+            let mut tls = native_tls::TlsConnector::builder();
+            tls.danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true);
+            if let Some(cert) = super::tls::client_cert(cfg)? {
+                tls.identity(cert.identity()?);
+            }
+            let tls = tls.build().map_err(err)?;
             let tls = postgres_native_tls::MakeTlsConnector::new(tls);
             pg.ssl_mode(SslMode::Require);
             let (client, connection) = pg.connect(tls).await.map_err(err)?;

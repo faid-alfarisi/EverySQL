@@ -16,6 +16,8 @@ export function emptyConnection(driver: Driver = "mysql"): ConnectionConfig {
     database: driver === "oracle" ? "XEPDB1" : "",
     file: "",
     ssl: false,
+    sslCertFile: "",
+    sslKeyFile: "",
     color: "",
     folder: "",
     sshEnabled: false,
@@ -35,7 +37,7 @@ export function emptyConnection(driver: Driver = "mysql"): ConnectionConfig {
 function withDefaults(c: ConnectionConfig): ConnectionConfig {
   const d = emptyConnection(c.driver);
   const out = { ...c };
-  for (const k of ["sshEnabled", "sshHost", "sshPort", "sshUser", "sshAuth", "sshKeyFile", "httpEnabled", "httpUrl", "httpBase64", "httpUser"] as const) {
+  for (const k of ["sslCertFile", "sslKeyFile", "sshEnabled", "sshHost", "sshPort", "sshUser", "sshAuth", "sshKeyFile", "httpEnabled", "httpUrl", "httpBase64", "httpUser"] as const) {
     if (out[k] === undefined || out[k] === null || (k === "sshPort" && !out.sshPort) || (k === "sshAuth" && !out.sshAuth)) {
       (out as Record<string, unknown>)[k] = d[k];
     }
@@ -125,6 +127,12 @@ export function ConnectionDialog({
       setResult({ ok: false, text: errorText(e) });
       setSaving(false);
     }
+  };
+
+  const certSupported = ["mysql", "mariadb", "postgres"].includes(c.driver);
+  const browseCert = async (field: "sslCertFile" | "sslKeyFile") => {
+    const path = await open({ filters: [{ name: "PEM file", extensions: ["pem", "crt", "cer", "key", "*"] }] });
+    if (typeof path === "string") set({ [field]: path });
   };
 
   const browseKey = async () => {
@@ -233,7 +241,7 @@ export function ConnectionDialog({
               <input
                 value={c.user}
                 onChange={(e) => set({ user: e.target.value })}
-                placeholder={c.driver === "mssql" ? "empty = Windows authentication" : ""}
+                placeholder={c.driver === "mssql" ? "empty = your Windows login, or DOMAIN\\user" : ""}
                 spellCheck={false}
               />
 
@@ -253,6 +261,20 @@ export function ConnectionDialog({
                 <input type="checkbox" checked={c.ssl} onChange={(e) => set({ ssl: e.target.checked })} />
                 Use SSL/TLS (certificate not verified)
               </label>
+              {c.ssl && certSupported && !c.httpEnabled && (
+                <>
+                  <label>Client certificate</label>
+                  <div className="row">
+                    <input value={c.sslCertFile} onChange={(e) => set({ sslCertFile: e.target.value })} placeholder="optional, PEM (client-cert.pem)" spellCheck={false} />
+                    <button type="button" className="btn" onClick={() => browseCert("sslCertFile")}>Browse…</button>
+                  </div>
+                  <label>Client key</label>
+                  <div className="row">
+                    <input value={c.sslKeyFile} onChange={(e) => set({ sslKeyFile: e.target.value })} placeholder="PEM (client-key.pem); empty = inside the certificate file" spellCheck={false} />
+                    <button type="button" className="btn" onClick={() => browseCert("sslKeyFile")}>Browse…</button>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
