@@ -14,6 +14,7 @@ import { driverInfo } from "./dialect";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MenuBar, editCommand, type MenuEntry, type TopMenu } from "./components/MenuBar";
 import { AboutDialog } from "./components/AboutDialog";
+import { DEFAULT_SETTINGS, SIDEBAR_MAX, SIDEBAR_MIN, getSettings, saveSettings } from "./settings";
 import { ExportConnectionsDialog, SettingsDialog, importConnectionsFromFile } from "./components/SettingsDialog";
 import { availableCommands, runCommand } from "./commands";
 import "./styles.css";
@@ -26,7 +27,7 @@ export default function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectionConfig | null>(null);
-  const [sidebarW, setSidebarW] = useState(260);
+  const [sidebarW, setSidebarW] = useState(() => getSettings().sidebarWidth);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [folders, setFolders] = useState<string[]>([]);
   const [storeInfo, setStoreInfo] = useState<{ path: string; portable: boolean } | null>(null);
@@ -304,14 +305,24 @@ export default function App() {
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
-    const onMove = (ev: MouseEvent) => setSidebarW(Math.max(180, Math.min(600, ev.clientX)));
+    let width = sidebarW;
+    const onMove = (ev: MouseEvent) => {
+      width = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, ev.clientX));
+      setSidebarW(width);
+    };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      saveSidebarWidth(width);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
+
+  /** Kept in the data file with the other settings. */
+  function saveSidebarWidth(width: number) {
+    if (width !== getSettings().sidebarWidth) saveSettings({ ...getSettings(), sidebarWidth: width }).catch(() => {});
+  }
 
   return (
     <div className="app">
@@ -371,7 +382,17 @@ export default function App() {
             onNewQuery={newQuery}
           />
         </div>
-        {!sidebarHidden && <div className="vsplitter" onMouseDown={startResize} />}
+        {!sidebarHidden && (
+          <div
+            className="vsplitter"
+            title="Drag to resize · double-click to reset"
+            onMouseDown={startResize}
+            onDoubleClick={() => {
+              setSidebarW(DEFAULT_SETTINGS.sidebarWidth);
+              saveSidebarWidth(DEFAULT_SETTINGS.sidebarWidth);
+            }}
+          />
+        )}
 
         <div className="workspace">
           {tabs.length > 0 && (

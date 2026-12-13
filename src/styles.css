@@ -95,7 +95,8 @@ input[type="checkbox"] { height: auto; }
 
 /* ---------- sidebar ---------- */
 .sidebar { flex: 1; display: flex; flex-direction: column; background: var(--panel); min-width: 0; }
-.sidebar-head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
+.sidebar-head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; min-width: 0; }
+.sidebar-head > .btn { flex: none; }
 .sidebar-filter { flex: 1; }
 .tree { flex: 1; overflow: auto; padding: 4px 0; user-select: none; }
 .tree-row {
@@ -505,8 +506,8 @@ input.full { width: 100%; }
 .tunnel-hint { color: var(--accent); }
 
 /* ---------- sidebar search ---------- */
-.sidebar-search { flex: 1; position: relative; display: flex; }
-.sidebar-search .sidebar-filter { flex: 1; padding-right: 22px; }
+.sidebar-search { flex: 1; position: relative; display: flex; min-width: 0; }
+.sidebar-search .sidebar-filter { flex: 1; min-width: 0; width: 100%; padding-right: 22px; }
 .search-clear { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 2px 5px; cursor: pointer; }
 .search-clear:hover { color: var(--text); }
 .tree:focus { outline: none; }

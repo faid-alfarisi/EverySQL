@@ -16,6 +16,7 @@
         "title": "EverySQL",
         "width": 1280,
         "height": 800,
+        "visible": false,
         "minWidth": 800,
         "minHeight": 500,
         "dragDropEnabled": false

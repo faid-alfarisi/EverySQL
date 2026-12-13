@@ -5,6 +5,20 @@ It is built with **Rust + Tauri 2** (native backend, system webview) and a **Rea
 
 Supported databases: **MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle, SQLite**.
 
+[![Latest release](https://img.shields.io/github/v/release/faid-alfarisi/EverySQL?label=download&sort=date)](https://github.com/faid-alfarisi/EverySQL/releases/latest)
+
+## Download
+
+Get the latest build from **[Releases](https://github.com/faid-alfarisi/EverySQL/releases/latest)**:
+
+| | File |
+|---|---|
+| Windows | `EverySQL_<version>_x64-portable.exe` (no install, just run it), or the `-setup.exe` / `.msi` installer |
+| macOS | `EverySQL_<version>_aarch64.dmg` (Apple Silicon) or `EverySQL_<version>_x64.dmg` (Intel) |
+| Linux | `.AppImage`, `.deb` or `.rpm` |
+
+A new build is published for every change. The builds are not code-signed: on Windows choose *More info → Run anyway* in SmartScreen, and on macOS right-click the app and choose *Open* the first time.
+
 ## Features
 
 - Saved connections, grouped in **folders**. Nest folders with `/` (e.g. `Clients/Acme`). Drag connections and folders to move them, or right-click → *Move to folder…*.

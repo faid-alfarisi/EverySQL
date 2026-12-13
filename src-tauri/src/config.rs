@@ -33,6 +33,9 @@ struct Store {
     /// App settings, shaped by the frontend (theme, page size, ...).
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     settings: serde_json::Value,
+    /// Main window size, position and maximized state from the last run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<crate::window::WindowState>,
 }
 
 /// What `import_connections` did.
@@ -325,6 +328,20 @@ impl ConfigStore {
         let _guard = self.lock.lock().map_err(|e| e.to_string())?;
         let mut store = self.load();
         store.settings = settings;
+        self.save(&store)
+    }
+
+    pub fn window_state(&self) -> Option<crate::window::WindowState> {
+        self.load().window
+    }
+
+    pub fn save_window_state(&self, state: crate::window::WindowState) -> DbResult<()> {
+        let _guard = self.lock.lock().map_err(|e| e.to_string())?;
+        let mut store = self.load();
+        if store.window == Some(state) {
+            return Ok(());
+        }
+        store.window = Some(state);
         self.save(&store)
     }
 

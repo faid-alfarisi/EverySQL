@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod secret;
 mod split;
+mod window;
 
 use config::ConfigStore;
 use db::{ConnectionConfig, DbResult, QueryResult, Session};
@@ -288,8 +289,13 @@ pub fn run() {
                 sessions: Mutex::new(HashMap::new()),
                 cancel: AtomicBool::new(false),
             });
+            app.manage(window::Tracker::default());
+            if let Some(w) = app.get_webview_window("main") {
+                window::restore(&w);
+            }
             Ok(())
         })
+        .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             list_connections,
             save_connection,

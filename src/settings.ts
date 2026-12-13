@@ -17,6 +17,8 @@ export interface Settings {
   showColumnTypes: boolean;
   /** Mouse wheel moves the selected row (instead of scrolling) once a cell is selected. */
   wheelMovesRow: boolean;
+  /** Width of the connections sidebar, in px. */
+  sidebarWidth: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -26,7 +28,11 @@ export const DEFAULT_SETTINGS: Settings = {
   editorFontSize: 13,
   showColumnTypes: true,
   wheelMovesRow: true,
+  sidebarWidth: 260,
 };
+
+export const SIDEBAR_MIN = 180;
+export const SIDEBAR_MAX = 600;
 
 export const PAGE_SIZES = [100, 200, 500, 1000, 5000];
 
@@ -43,6 +49,7 @@ function sanitize(raw: Partial<Settings> | null | undefined): Settings {
   s.editorFontSize = num(s.editorFontSize, DEFAULT_SETTINGS.editorFontSize, 9, 28);
   s.showColumnTypes = s.showColumnTypes !== false;
   s.wheelMovesRow = s.wheelMovesRow !== false;
+  s.sidebarWidth = num(s.sidebarWidth, DEFAULT_SETTINGS.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX);
   return s;
 }
 
