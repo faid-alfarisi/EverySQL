@@ -86,7 +86,6 @@ input[type="checkbox"] { height: auto; }
   background: var(--panel); border-bottom: 1px solid var(--border);
 }
 .brand { font-weight: 600; font-size: 14px; margin-right: 10px; display: flex; align-items: center; gap: 6px; }
-.logo { color: var(--accent); font-size: 16px; }
 
 .main { flex: 1; display: flex; min-height: 0; }
 .sidebar-wrap { flex: none; min-width: 0; display: flex; }
@@ -266,7 +265,7 @@ input[type="checkbox"] { height: auto; }
 /* ---------- welcome ---------- */
 .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
 .welcome h1 { margin: 4px 0; font-size: 26px; font-weight: 600; }
-.welcome-logo { font-size: 44px; color: var(--accent); }
+.welcome-logo { width: 64px; height: 64px; }
 .welcome-actions { display: flex; gap: 8px; margin: 18px 0; }
 .shortcuts { list-style: none; padding: 0; text-align: center; line-height: 2; }
 
@@ -462,7 +461,6 @@ input.full { width: 100%; }
 
 /* ---------- menu bar ---------- */
 .topbar { gap: 4px; padding: 0 8px; height: 32px; }
-.topbar .logo { margin-right: 4px; }
 .menubar { display: flex; align-items: stretch; height: 100%; }
 .menubar-slot { position: relative; display: flex; }
 .menubar-title {
@@ -482,7 +480,7 @@ input.full { width: 100%; }
 .modal.about { text-align: center; }
 .about h2 { margin: 6px 0 2px; }
 .about p { margin: 12px 0 0; }
-.about-logo { font-size: 40px; color: var(--accent); line-height: 1; }
+.about-logo { width: 56px; height: 56px; }
 .about-author { font-size: 14px; }
 .about-actions { justify-content: center; }
 
@@ -505,3 +503,17 @@ input.full { width: 100%; }
 .form-sub:disabled > * { opacity: 0.5; }
 .form .hint { margin: 0; }
 .tunnel-hint { color: var(--accent); }
+
+/* ---------- sidebar search ---------- */
+.sidebar-search { flex: 1; position: relative; display: flex; }
+.sidebar-search .sidebar-filter { flex: 1; padding-right: 22px; }
+.search-clear { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 2px 5px; cursor: pointer; }
+.search-clear:hover { color: var(--text); }
+.tree:focus { outline: none; }
+.tree:focus .tree-row.selected { box-shadow: inset 2px 0 0 var(--accent); }
+.tree-label mark { background: #ffe94d; color: #000; border-radius: 2px; padding: 0 1px; }
+:root[data-theme="dark"] .tree-label mark { background: #b59a00; color: #fff; }
+
+/* ---------- database logos ---------- */
+.driver-icon { display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; flex: none; }
+.driver-icon svg { display: block; }

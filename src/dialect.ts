@@ -3,11 +3,11 @@ import type { Driver } from "./types";
 
 export const DRIVERS: { id: Driver; label: string; short: string; port: number; color: string }[] = [
   { id: "mysql", label: "MySQL", short: "My", port: 3306, color: "#00758f" },
-  { id: "mariadb", label: "MariaDB", short: "Ma", port: 3306, color: "#a0522d" },
+  { id: "mariadb", label: "MariaDB", short: "Ma", port: 3306, color: "#b5795a" },
   { id: "postgres", label: "PostgreSQL", short: "Pg", port: 5432, color: "#336791" },
-  { id: "mssql", label: "SQL Server", short: "MS", port: 1433, color: "#b8312f" },
-  { id: "oracle", label: "Oracle", short: "Or", port: 1521, color: "#c74634" },
-  { id: "sqlite", label: "SQLite", short: "SL", port: 0, color: "#3b6e8f" },
+  { id: "mssql", label: "SQL Server", short: "MS", port: 1433, color: "#cc2927" },
+  { id: "oracle", label: "Oracle", short: "Or", port: 1521, color: "#e2231a" },
+  { id: "sqlite", label: "SQLite", short: "SL", port: 0, color: "#0f80cc" },
 ];
 
 export const driverInfo = (d: Driver) => DRIVERS.find((x) => x.id === d)!;
@@ -64,6 +64,20 @@ export function qualifiedName(d: Driver, db: string, schema: string | null, tabl
       return `${q(db)}.${q(table)}`;
     default:
       return schema ? `${q(schema)}.${q(table)}` : q(table);
+  }
+}
+
+/** Renames a table (or view) in place; `newName` stays in the same database/schema. */
+export function renameTableSql(d: Driver, db: string, schema: string | null, from: string, newName: string): string {
+  const old = qualifiedName(d, db, schema, from);
+  switch (d) {
+    case "mysql":
+    case "mariadb":
+      return `RENAME TABLE ${old} TO ${qualifiedName(d, db, schema, newName)}`;
+    case "mssql":
+      return `EXEC sp_rename ${quoteLiteral(d, schema ? `${schema}.${from}` : from)}, ${quoteLiteral(d, newName)}`;
+    default:
+      return `ALTER TABLE ${old} RENAME TO ${quoteIdent(d, newName)}`;
   }
 }
 

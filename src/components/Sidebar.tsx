@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import type { ConnectionConfig, DbObject } from "../types";
-import { api, errorText, listDatabases, listObjects } from "../api";
-import { driverInfo, hasSchemas, qualifiedName, selectPageSql } from "../dialect";
+import { useEffect, useRef, useState } from "react";
+import type { ConnectionConfig, DbObject, Driver } from "../types";
+import { DriverIcon } from "./DriverIcon";
+import { api, errorText, listDatabases, listObjects, queryOne } from "../api";
+import { hasSchemas, qualifiedName, renameTableSql, selectPageSql, sessionDb } from "../dialect";
 import { useContextMenu } from "./ContextMenu";
 import { PromptDialog } from "./PromptDialog";
 
@@ -55,6 +56,8 @@ export function Sidebar(props: Props) {
   const [objs, setObjs] = useState<Record<string, Load<DbObject[]>>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const menu = useContextMenu();
@@ -213,19 +216,70 @@ export function Sidebar(props: Props) {
     },
   });
 
-  // ---------- rendering ----------
+  const renameTable = (c: ConnectionConfig, db: string, o: DbObject) =>
+    setPrompt({
+      title: `Rename ${o.type}`,
+      label: "New name",
+      initial: o.name,
+      ok: async (name) => {
+        name = name.trim();
+        if (!name || name === o.name) return;
+        try {
+          await queryOne(c.id, sessionDb(c.driver, db), renameTableSql(c.driver, db, o.schema, o.name, name));
+          setSelected(`t:${c.id}:${db}:${o.schema ?? ""}:${name}`);
+          loadObjs(c, db);
+        } catch (e) {
+          alert(errorText(e));
+        }
+      },
+    });
+
+  // ---------- search ----------
 
   const f = filter.trim().toLowerCase();
+  const hit = (name: string) => !!f && name.toLowerCase().includes(f);
+  const objsOf = (c: ConnectionConfig, db: string) => objs[`${c.id}:${db}`]?.data ?? [];
+  /** While searching: does anything loaded under this node match? */
+  const schemaHasHit = (c: ConnectionConfig, db: string, schema: string) =>
+    objsOf(c, db).some((o) => (o.schema ?? "") === schema && hit(o.name));
+  const dbHasHit = (c: ConnectionConfig, db: string) =>
+    objsOf(c, db).some((o) => hit(o.name) || (hasSchemas(c.driver) && hit(o.schema ?? "")));
+  const connHasHit = (c: ConnectionConfig) => (dbs[c.id]?.data ?? []).some((db) => hit(db) || dbHasHit(c, db));
+  const connVisible = (c: ConnectionConfig) => !f || hit(c.name) || connHasHit(c);
+  const folderVisible = (path: string): boolean =>
+    !f ||
+    hit(baseOf(path)) ||
+    connections.some((c) => (c.folder === path || c.folder.startsWith(path + "/")) && connVisible(c)) ||
+    folders.some((x) => x.startsWith(path + "/") && hit(baseOf(x)));
 
-  const renderObjects = (c: ConnectionConfig, db: string, list: DbObject[], schema: string | null, depth: number) => {
-    const inScope = list.filter((o) => (schema === null || o.schema === schema) && (!f || o.name.toLowerCase().includes(f)));
+  /** Typing while the tree has focus goes to the search box. */
+  const treeKeyDown = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.length === 1 && e.key !== " ") {
+      e.preventDefault();
+      setFilter((x) => x + e.key);
+      filterRef.current?.focus();
+    } else if (e.key === "Backspace" && filter) {
+      e.preventDefault();
+      setFilter((x) => x.slice(0, -1));
+      filterRef.current?.focus();
+    } else if (e.key === "Escape" && filter) {
+      setFilter("");
+    }
+  };
+
+  // ---------- rendering ----------
+
+  /** `all`: the parent itself matched the search, so show everything in it. */
+  const renderObjects = (c: ConnectionConfig, db: string, list: DbObject[], schema: string | null, depth: number, all = false) => {
+    const inScope = list.filter((o) => (schema === null || o.schema === schema) && (!f || all || hit(o.name)));
     const groups: [string, DbObject[]][] = [
       ["Tables", inScope.filter((o) => o.type === "table")],
       ["Views", inScope.filter((o) => o.type === "view")],
     ];
     const refresh = () => loadObjs(c, db);
     return groups.map(([label, items]) => {
-      if (!items.length && label === "Views") return null;
+      if (!items.length && (label === "Views" || f)) return null;
       const gkey = `g:${c.id}:${db}:${schema ?? ""}:${label}`;
       const open = !expanded.has(gkey + ":closed");
       return (
@@ -258,6 +312,7 @@ export function Sidebar(props: Props) {
                   icon=""
                   glyph={o.type === "view" ? "◫" : "▦"}
                   label={o.name}
+                  hl={f}
                   selected={selected === key}
                   onClick={() => setSelected(key)}
                   onDoubleClick={() => onOpenTable(c, db, o)}
@@ -266,6 +321,7 @@ export function Sidebar(props: Props) {
                       { label: "Open", onClick: () => onOpenTable(c, db, o) },
                       ...(o.type === "table" ? [{ label: "Design table", onClick: () => props.onDesignTable(c, db, o.schema, o.name) }] : []),
                       { label: "Query this " + o.type, onClick: () => onNewQuery(c, db, sql) },
+                      { label: "Rename…", onClick: () => renameTable(c, db, o) },
                       { separator: true },
                       { label: "Dump SQL file…", onClick: () => props.onDump(c, db, [o], list) },
                       ...(o.type === "table" ? [{ label: "Copy table to…", onClick: () => props.onCopyTable(c, db, o) }] : []),
@@ -283,18 +339,20 @@ export function Sidebar(props: Props) {
     });
   };
 
-  const renderConnection = (c: ConnectionConfig, depth: number) => {
+  const renderConnection = (c: ConnectionConfig, depth: number, parentHit = false) => {
+    if (!parentHit && !connVisible(c)) return null;
     const ckey = `c:${c.id}`;
-    const cOpen = expanded.has(ckey);
-    const info = driverInfo(c.driver);
+    const cAll = parentHit || hit(c.name);
+    const cOpen = expanded.has(ckey) || (!!f && !cAll && connHasHit(c));
     const dbl = dbs[c.id];
     return (
       <div key={c.id}>
         <Row
           depth={depth}
           icon={cOpen ? "▾" : "▸"}
-          badge={{ text: info.short, color: info.color }}
+          driver={c.driver}
           label={c.name}
+          hl={f}
           bold
           live={!!dbl?.data}
           selected={selected === ckey}
@@ -328,8 +386,10 @@ export function Sidebar(props: Props) {
         {cOpen && dbl?.error && <ErrorRow depth={depth + 1} text={dbl.error} onRetry={() => loadDbs(c)} />}
         {cOpen &&
           dbl?.data?.map((db) => {
+            if (f && !cAll && !hit(db) && !dbHasHit(c, db)) return null;
             const dkey = `d:${c.id}:${db}`;
-            const dOpen = expanded.has(dkey);
+            const dAll = cAll || hit(db);
+            const dOpen = expanded.has(dkey) || (!!f && !dAll && dbHasHit(c, db));
             const ol = objs[`${c.id}:${db}`];
             const refresh = () => {
               toggle(dkey, true);
@@ -348,6 +408,7 @@ export function Sidebar(props: Props) {
                   depth={depth + 1}
                   icon={dOpen ? "▾" : "▸"}
                   label={db}
+                  hl={f}
                   glyph="⛁"
                   selected={selected === dkey}
                   onClick={() => clickDatabase(c, db)}
@@ -386,8 +447,10 @@ export function Sidebar(props: Props) {
                   ol?.data &&
                   (hasSchemas(c.driver)
                     ? [...new Set(ol.data.map((o) => o.schema ?? ""))].map((schema) => {
+                        if (f && !dAll && !hit(schema) && !schemaHasHit(c, db, schema)) return null;
                         const skey = `s:${c.id}:${db}:${schema}`;
-                        const sOpen = expanded.has(skey);
+                        const sAll = dAll || hit(schema);
+                        const sOpen = expanded.has(skey) || (!!f && !sAll && schemaHasHit(c, db, schema));
                         return (
                           <div key={skey}>
                             <Row
@@ -395,6 +458,7 @@ export function Sidebar(props: Props) {
                               icon={sOpen ? "▾" : "▸"}
                               glyph="◇"
                               label={schema}
+                              hl={f}
                               selected={selected === skey}
                               onClick={() => {
                                 setSelected(skey);
@@ -412,11 +476,11 @@ export function Sidebar(props: Props) {
                                 ])
                               }
                             />
-                            {sOpen && renderObjects(c, db, ol.data!, schema, depth + 3)}
+                            {sOpen && renderObjects(c, db, ol.data!, schema, depth + 3, sAll)}
                           </div>
                         );
                       })
-                    : renderObjects(c, db, ol.data, null, depth + 2))}
+                    : renderObjects(c, db, ol.data, null, depth + 2, dAll))}
               </div>
             );
           })}
@@ -426,8 +490,10 @@ export function Sidebar(props: Props) {
 
   const byName = (a: ConnectionConfig, b: ConnectionConfig) => a.name.localeCompare(b.name);
 
-  const renderFolder = (path: string, depth: number): React.ReactNode => {
-    const open = !collapsed.has(path);
+  const renderFolder = (path: string, depth: number, parentHit = false): React.ReactNode => {
+    if (!parentHit && !folderVisible(path)) return null;
+    const fAll = parentHit || hit(baseOf(path));
+    const open = !collapsed.has(path) || (!!f && !fAll);
     const subfolders = folders.filter((x) => parentOf(x) === path);
     const conns = connections.filter((c) => c.folder === path).sort(byName);
     const count = connections.filter((c) => c.folder === path || c.folder.startsWith(path + "/")).length;
@@ -438,6 +504,7 @@ export function Sidebar(props: Props) {
           icon={open ? "▾" : "▸"}
           glyph={open ? "📂" : "📁"}
           label={baseOf(path)}
+          hl={f}
           count={count}
           dropActive={dropTarget === path}
           onClick={() => toggleFolder(path)}
@@ -461,8 +528,8 @@ export function Sidebar(props: Props) {
         />
         {open && (
           <>
-            {subfolders.map((s) => renderFolder(s, depth + 1))}
-            {conns.map((c) => renderConnection(c, depth + 1))}
+            {subfolders.map((s) => renderFolder(s, depth + 1, fAll))}
+            {conns.map((c) => renderConnection(c, depth + 1, fAll))}
           </>
         )}
       </div>
@@ -475,10 +542,37 @@ export function Sidebar(props: Props) {
   return (
     <div className="sidebar">
       <div className="sidebar-head">
-        <input className="sidebar-filter" placeholder="Filter tables…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <div className="sidebar-search">
+          <input
+            ref={filterRef}
+            className="sidebar-filter"
+            placeholder="Search…"
+            title="Search connections, databases, schemas and tables. Tip: just start typing in the tree."
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setFilter("");
+                treeRef.current?.focus();
+              } else if (e.key === "ArrowDown" || e.key === "Enter") {
+                e.preventDefault();
+                treeRef.current?.focus();
+              }
+            }}
+            spellCheck={false}
+          />
+          {filter && (
+            <button className="search-clear" title="Clear (Esc)" onClick={() => setFilter("")}>
+              ×
+            </button>
+          )}
+        </div>
         <button className="btn icon" title="New folder" onClick={() => newFolder("")}>📁＋</button>
       </div>
       <div
+        ref={treeRef}
+        tabIndex={0}
+        onKeyDown={treeKeyDown}
         className={"tree" + (dropTarget === "" ? " drop-root" : "")}
         {...dropOn("")}
         onContextMenu={(e) =>
@@ -496,6 +590,9 @@ export function Sidebar(props: Props) {
         )}
         {topFolders.map((p) => renderFolder(p, 0))}
         {topConns.map((c) => renderConnection(c, 0))}
+        {f && !topFolders.some(folderVisible) && !topConns.some(connVisible) && (
+          <div className="tree-empty">No matches in opened connections.</div>
+        )}
       </div>
       {menu.element}
       {prompt && (
@@ -519,9 +616,11 @@ export function Sidebar(props: Props) {
 function Row(props: {
   depth: number;
   label: string;
+  /** Search text to highlight in the label. */
+  hl?: string;
   icon?: string;
   glyph?: string;
-  badge?: { text: string; color: string };
+  driver?: Driver;
   count?: number;
   bold?: boolean;
   muted?: boolean;
@@ -552,13 +651,11 @@ function Row(props: {
     >
       <span className="tree-twisty">{props.icon ?? ""}</span>
       {props.spinner && <span className="spinner small" />}
-      {props.badge && (
-        <span className="driver-badge" style={{ background: props.badge.color }}>
-          {props.badge.text}
-        </span>
-      )}
+      {props.driver && <DriverIcon driver={props.driver} />}
       {props.glyph && <span className="tree-glyph">{props.glyph}</span>}
-      <span className="tree-label">{props.label}</span>
+      <span className="tree-label">
+        <Highlight text={props.label} query={props.hl} />
+      </span>
       {props.count !== undefined && <span className="tree-count">{props.count}</span>}
       {props.live && <span className="live-dot" title="Connected" />}
     </div>
@@ -572,4 +669,19 @@ function ErrorRow({ depth, text, onRetry }: { depth: number; text: string; onRet
       <button className="btn small" onClick={onRetry}>Retry</button>
     </div>
   );
+}
+
+function Highlight({ text, query }: { text: string; query?: string }) {
+  const q = query?.trim().toLowerCase();
+  if (!q) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, at)) {
+    if (i > at) parts.push(text.slice(at, i));
+    parts.push(<mark key={i}>{text.slice(i, i + q.length)}</mark>);
+    at = i + q.length;
+  }
+  parts.push(text.slice(at));
+  return <>{parts}</>;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import appIcon from "../src-tauri/icons/128x128@2x.png";
 import { ask, message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, DbObject, Tab } from "./types";
 import { api, errorText } from "./api";
@@ -315,7 +316,6 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <span className="logo" title="EverySQL">◆</span>
         <MenuBar menus={menus} />
         <div className="spacer" />
         {loadError && <span className="error-text small">{loadError}</span>}
@@ -493,7 +493,7 @@ export default function App() {
 function Welcome({ hasConnections, onNew, onQuery }: { hasConnections: boolean; onNew: () => void; onQuery: () => void }) {
   return (
     <div className="welcome">
-      <div className="welcome-logo">◆</div>
+      <img className="welcome-logo" src={appIcon} alt="EverySQL" />
       <h1>EverySQL</h1>
       <p className="muted">MySQL · MariaDB · PostgreSQL · SQL Server · Oracle · SQLite</p>
       <div className="welcome-actions">

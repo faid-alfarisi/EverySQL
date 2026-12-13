@@ -3,6 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, Driver, SecretField } from "../types";
 import { DRIVERS, driverInfo } from "../dialect";
 import { api, errorText } from "../api";
+import { DriverIcon } from "./DriverIcon";
 
 export function emptyConnection(driver: Driver = "mysql"): ConnectionConfig {
   return {
@@ -165,7 +166,7 @@ export function ConnectionDialog({
               className={"driver-option" + (c.driver === d.id ? " active" : "")}
               onClick={() => changeDriver(d.id)}
             >
-              <span className="driver-badge" style={{ background: d.color }}>{d.short}</span>
+              <DriverIcon driver={d.id} size={22} />
               {d.label}
             </button>
           ))}
