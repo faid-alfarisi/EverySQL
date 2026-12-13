@@ -88,6 +88,8 @@ npm run tauri dev
 ```
 
 Everything ends up in `release/` (not committed).
+
+Every push to `main` also builds Windows, macOS (Apple Silicon and Intel) and Linux on GitHub Actions and publishes them as a release (`.github/workflows/release.yml`). It can be started by hand from the Actions tab too. The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first start.
 Tauri does not cross-compile desktop bundles, so build each platform on that platform (or in CI, e.g. with `tauri-apps/tauri-action` on GitHub Actions).
 
 ## Tests

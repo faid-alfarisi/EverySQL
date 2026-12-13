@@ -1,0 +1,94 @@
+# Builds EverySQL for Windows, macOS and Linux on every push to main and
+# publishes the result as a GitHub release (tag v<version>-build.<run number>).
+# Can also be started by hand from the Actions tab.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push cancels a build that is still running for an older one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: ""
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - name: macOS (Intel)
+            os: macos-latest
+            args: "--target x86_64-apple-darwin"
+          - name: Linux
+            os: ubuntu-22.04
+            args: ""
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev pkg-config
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.args }}
+
+      - run: npm ci
+
+      - name: Build and publish
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__-build.${{ github.run_number }}
+          releaseName: EverySQL v__VERSION__ (build ${{ github.run_number }})
+          releaseBody: |
+            Built from ${{ github.sha }}.
+
+            - **Windows**: `EverySQL_*_x64-portable.exe` runs without installing (keeps `EverySQL.json` next to it), or use the `-setup.exe` / `.msi` installer.
+            - **macOS**: `.dmg` (aarch64 = Apple Silicon, x64 = Intel). The app is not signed: right-click it and choose Open the first time.
+            - **Linux**: `.AppImage`, `.deb` or `.rpm`.
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      # The installers are uploaded above; also attach the single portable exe.
+      - name: Upload portable Windows exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ steps.tauri.outputs.appVersion }}"
+          $tag = "v$version-build.${{ github.run_number }}"
+          $file = "EverySQL_${version}_x64-portable.exe"
+          Copy-Item src-tauri/target/release/everysql.exe $file
+          gh release upload $tag $file --clobber
