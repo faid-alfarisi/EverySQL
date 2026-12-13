@@ -17,7 +17,7 @@ Get the latest build from **[Releases](https://github.com/faid-alfarisi/EverySQL
 | macOS | `EverySQL_<version>_aarch64.dmg` (Apple Silicon) or `EverySQL_<version>_x64.dmg` (Intel) |
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
-A new build is published for every change. The builds are not code-signed: on Windows choose *More info → Run anyway* in SmartScreen, and on macOS right-click the app and choose *Open* the first time.
+Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...). *Help › Check for Updates* in the app tells you when a newer one is out and downloads the right file for your copy (portable, setup or MSI). The builds are not code-signed: on Windows choose *More info → Run anyway* in SmartScreen, and on macOS right-click the app and choose *Open* the first time.
 
 ## Features
 
@@ -103,7 +103,7 @@ npm run tauri dev
 
 Everything ends up in `release/` (not committed).
 
-Every push to `main` also builds Windows, macOS (Apple Silicon and Intel) and Linux on GitHub Actions and publishes them as a release (`.github/workflows/release.yml`). It can be started by hand from the Actions tab too. The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first start.
+Every push to `main` also builds Windows, macOS (Apple Silicon and Intel) and Linux on GitHub Actions and publishes them as a release (`.github/workflows/release.yml`), each push as the next patch version. The version in `tauri.conf.json` sets major.minor: change it to `1.1.0` and the next push is released as v1.1.0, then v1.1.1, and so on. It can be started by hand from the Actions tab too, for a chosen commit and version. The builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first start.
 Tauri does not cross-compile desktop bundles, so build each platform on that platform (or in CI, e.g. with `tauri-apps/tauri-action` on GitHub Actions).
 
 ## Tests

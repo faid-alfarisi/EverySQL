@@ -1,23 +1,74 @@
 # Builds EverySQL for Windows, macOS and Linux on every push to main and
-# publishes the result as a GitHub release (tag v<version>-build.<run number>).
-# Can also be started by hand from the Actions tab.
+# publishes it as a GitHub release, one patch version per push:
+# v1.0.0, v1.0.1, v1.0.2, ...
+#
+# The version in tauri.conf.json sets major.minor (and the first patch): bump
+# it to 1.1.0 and the next push is released as v1.1.0, then v1.1.1, ...
+# The build gets the release's version (About box, exe details, file names)
+# without a commit for it.
+#
+# Can also be started by hand from the Actions tab, optionally for an older
+# commit and with a fixed version.
 name: Release
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit or branch to build (empty = main)"
+        required: false
+      version:
+        description: "Version to release, e.g. 1.0.4 (empty = next patch)"
+        required: false
 
-# A newer push cancels a build that is still running for an older one.
+# Releases are made one at a time, so two pushes never pick the same version.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  version:
+    name: Pick version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FIXED: ${{ inputs.version }}
+        run: |
+          base=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ -n "$FIXED" ]; then
+            version="${FIXED#v}"
+          else
+            IFS=. read -r major minor patch <<< "$base"
+            # Highest patch already released for this major.minor.
+            last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
+              | grep -E "^v${major}\.${minor}\.[0-9]+$" | sed -E 's/^v[0-9]+\.[0-9]+\.//' | sort -n | tail -1)
+            if [ -n "$last" ] && [ "$((last + 1))" -gt "$patch" ]; then patch=$((last + 1)); fi
+            version="$major.$minor.$patch"
+          fi
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Release v$version already exists"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$version (tauri.conf.json says $base)"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +87,13 @@ jobs:
             args: ""
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
 
       - name: Linux packages
         if: runner.os == 'Linux'
@@ -62,18 +117,34 @@ jobs:
 
       - run: npm ci
 
+      # Stamp the release version into the build (not committed).
+      - name: Set version ${{ env.VERSION }}
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs"), v = process.env.VERSION;
+            for (const f of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = v;
+              if (j.bundle && j.bundle.shortDescription) j.bundle.shortDescription = "EverySQL " + v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }
+            const t = "src-tauri/Cargo.toml";
+            fs.writeFileSync(t, fs.readFileSync(t, "utf8").replace(/^version = ".*"$/m, `version = "${v}"`));
+          '
+
       - name: Build and publish
-        id: tauri
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__-build.${{ github.run_number }}
-          releaseName: EverySQL v__VERSION__ (build ${{ github.run_number }})
+          tagName: v${{ env.VERSION }}
+          releaseName: EverySQL v${{ env.VERSION }}
+          releaseCommitish: ${{ needs.version.outputs.sha }}
           releaseBody: |
-            Built from ${{ github.sha }}.
+            Built from ${{ needs.version.outputs.sha }}.
 
-            - **Windows**: `EverySQL_*_x64-portable.exe` runs without installing (keeps `EverySQL.json` next to it), or use the `-setup.exe` / `.msi` installer.
+            - **Windows**: `EverySQL_${{ env.VERSION }}_x64-portable.exe` runs without installing (keeps `EverySQL.json` next to it), or use the `-setup.exe` / `.msi` installer.
             - **macOS**: `.dmg` (aarch64 = Apple Silicon, x64 = Intel). The app is not signed: right-click it and choose Open the first time.
             - **Linux**: `.AppImage`, `.deb` or `.rpm`.
           releaseDraft: false
@@ -87,8 +158,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = "${{ steps.tauri.outputs.appVersion }}"
-          $tag = "v$version-build.${{ github.run_number }}"
-          $file = "EverySQL_${version}_x64-portable.exe"
+          $file = "EverySQL_${env:VERSION}_x64-portable.exe"
           Copy-Item src-tauri/target/release/everysql.exe $file
-          gh release upload $tag $file --clobber
+          gh release upload "v${env:VERSION}" $file --clobber

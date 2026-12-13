@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod secret;
 mod split;
+mod update;
 mod window;
 
 use config::ConfigStore;
@@ -122,6 +123,16 @@ async fn execute(
 #[tauri::command]
 fn store_info(state: tauri::State<'_, AppState>) -> config::StoreInfo {
     state.store.info()
+}
+
+#[tauri::command]
+fn install_kind() -> String {
+    update::install_kind()
+}
+
+#[tauri::command]
+fn open_release_link(url: String) -> DbResult<()> {
+    update::open_release_link(&url)
 }
 
 #[tauri::command]
@@ -308,6 +319,8 @@ pub fn run() {
             write_text_file,
             append_text_file,
             store_info,
+            install_kind,
+            open_release_link,
             get_settings,
             save_settings,
             export_connections,

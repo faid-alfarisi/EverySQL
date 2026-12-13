@@ -33,7 +33,7 @@ export default function App() {
   const [storeInfo, setStoreInfo] = useState<{ path: string; portable: boolean } | null>(null);
   const [tool, setTool] = useState<React.ReactNode>(null);
   const [sidebarHidden, setSidebarHidden] = useState(false);
-  const [about, setAbout] = useState(false);
+  const [about, setAbout] = useState<false | "about" | "check">(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState<{ connId: string; db: string; n: number } | null>(null);
@@ -299,7 +299,11 @@ export default function App() {
     },
     {
       title: "Help",
-      items: () => [{ label: "About EverySQL", run: () => setAbout(true) }],
+      items: () => [
+        { label: "Check for Updates…", run: () => setAbout("check") },
+        { separator: true },
+        { label: "About EverySQL", run: () => setAbout("about") },
+      ],
     },
   ];
 
@@ -493,7 +497,7 @@ export default function App() {
       </div>
 
       {tool}
-      {about && <AboutDialog onClose={() => setAbout(false)} />}
+      {about && <AboutDialog checkNow={about === "check"} onClose={() => setAbout(false)} />}
       {settingsOpen && <SettingsDialog storePath={storeInfo?.path} onClose={() => setSettingsOpen(false)} />}
       {exportOpen && <ExportConnectionsDialog connections={connections} onClose={() => setExportOpen(false)} />}
       {dialog && (
