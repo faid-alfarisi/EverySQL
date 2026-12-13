@@ -8,6 +8,7 @@ export const api = {
   deleteConnection: (id: string) => invoke<void>("delete_connection", { id }),
   testConnection: (config: ConnectionConfig) => invoke<string>("test_connection", { config }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  cancelConnect: (id: string) => invoke<void>("cancel_connect", { id }),
   closeDatabaseSessions: (id: string, database: string) => invoke<void>("close_database_sessions", { id, database }),
   execute: (
     id: string,

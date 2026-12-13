@@ -7,6 +7,8 @@
 # The build gets the release's version (About box, exe details, file names)
 # without a commit for it.
 #
+# The release notes come from this version's section of CHANGELOG.md.
+#
 # Can also be started by hand from the Actions tab, optionally for an older
 # commit and with a fixed version.
 name: Release
@@ -38,6 +40,7 @@ jobs:
     outputs:
       version: ${{ steps.pick.outputs.version }}
       sha: ${{ steps.pick.outputs.sha }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,6 +69,19 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Releasing v$version (tauri.conf.json says $base)"
+
+      # Release notes: this version's section of CHANGELOG.md ("## 1.0.4 ..."),
+      # else the "## Unreleased" one.
+      - id: notes
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          section() { awk -v want="$1" '/^## / { if (on) exit; on = ($2 == want); next } on' CHANGELOG.md 2>/dev/null; }
+          notes=$(section "$VERSION")
+          [ -n "$(echo "$notes" | tr -d '[:space:]')" ] || notes=$(section "Unreleased")
+          [ -n "$(echo "$notes" | tr -d '[:space:]')" ] || notes="No changelog entry for this version."
+          echo "$notes"
+          { echo "notes<<CHANGELOG_EOF"; echo "$notes"; echo "CHANGELOG_EOF"; } >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -142,6 +158,12 @@ jobs:
           releaseName: EverySQL v${{ env.VERSION }}
           releaseCommitish: ${{ needs.version.outputs.sha }}
           releaseBody: |
+            ## What's new
+
+            ${{ needs.version.outputs.notes }}
+
+            ## Downloads
+
             Built from ${{ needs.version.outputs.sha }}.
 
             - **Windows**: `EverySQL_${{ env.VERSION }}_x64-portable.exe` runs without installing (keeps `EverySQL.json` next to it), or use the `-setup.exe` / `.msi` installer.

@@ -17,7 +17,7 @@ Get the latest build from **[Releases](https://github.com/faid-alfarisi/EverySQL
 | macOS | `EverySQL_<version>_aarch64.dmg` (Apple Silicon) or `EverySQL_<version>_x64.dmg` (Intel) |
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
-Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...). *Help › Check for Updates* in the app tells you when a newer one is out and downloads the right file for your copy (portable, setup or MSI). The builds are not code-signed: on Windows choose *More info → Run anyway* in SmartScreen, and on macOS right-click the app and choose *Open* the first time.
+Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...); see [CHANGELOG.md](CHANGELOG.md) for what changed in each. *Help › Check for Updates* in the app tells you when a newer one is out and downloads the right file for your copy (portable, setup or MSI). The builds are not code-signed: on Windows choose *More info → Run anyway* in SmartScreen, and on macOS right-click the app and choose *Open* the first time.
 
 ## Features
 

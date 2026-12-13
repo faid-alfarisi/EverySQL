@@ -100,26 +100,35 @@ export function Sidebar(props: Props) {
 
   // ---------- loading ----------
 
+  /** Load attempts per key; a cancel bumps it so the late result is ignored. */
+  const attempts = useRef<Record<string, number>>({});
+  const nextAttempt = (key: string) => (attempts.current[key] = (attempts.current[key] ?? 0) + 1);
+
   const loadDbs = async (c: ConnectionConfig) => {
+    const n = nextAttempt(c.id);
     setDbs((m) => ({ ...m, [c.id]: { loading: true } }));
     try {
       const list = await listDatabases(c.id, c.driver);
+      if (attempts.current[c.id] !== n) return;
       setDbs((m) => ({ ...m, [c.id]: { data: list } }));
       if (list.length === 1) {
         toggle(`d:${c.id}:${list[0]}`, true);
         loadObjs(c, list[0]);
       }
     } catch (e) {
+      if (attempts.current[c.id] !== n) return;
       setDbs((m) => ({ ...m, [c.id]: { error: errorText(e) } }));
     }
   };
 
   const loadObjs = async (c: ConnectionConfig, db: string) => {
     const key = `${c.id}:${db}`;
+    const n = nextAttempt(key);
     setObjs((m) => ({ ...m, [key]: { loading: true } }));
     try {
       // A failure to list routines (e.g. no permission) shouldn't hide the tables.
       const [list, rl] = await Promise.all([listObjects(c.id, c.driver, db), listRoutines(c.id, c.driver, db).catch(() => [] as DbRoutine[])]);
+      if (attempts.current[key] !== n) return;
       setRoutines((m) => ({ ...m, [key]: rl }));
       setObjs((m) => ({ ...m, [key]: { data: list } }));
       if (hasSchemas(c.driver)) {
@@ -132,8 +141,24 @@ export function Sidebar(props: Props) {
         }
       }
     } catch (e) {
+      if (attempts.current[key] !== n) return;
       setObjs((m) => ({ ...m, [key]: { error: errorText(e) } }));
     }
+  };
+
+  /** Stop a connect that is taking too long, leaving the connection closed. */
+  const cancelConnect = (c: ConnectionConfig) => {
+    nextAttempt(c.id);
+    api.cancelConnect(c.id).catch(() => {});
+    setDbs((m) => ({ ...m, [c.id]: {} }));
+    toggle(`c:${c.id}`, false);
+  };
+
+  /** Same for opening a database (it gets a session of its own). */
+  const cancelOpenDatabase = (c: ConnectionConfig, db: string) => {
+    nextAttempt(`${c.id}:${db}`);
+    api.cancelConnect(c.id).catch(() => {});
+    closeDatabase(c, db);
   };
 
   /** Double-click or arrow: expand/collapse, connecting first if needed. */
@@ -469,7 +494,9 @@ export function Sidebar(props: Props) {
             ])
           }
         />
-        {cOpen && dbl?.loading && <Row depth={depth + 1} label="Connecting…" muted spinner />}
+        {cOpen && dbl?.loading && (
+          <Row depth={depth + 1} label="Connecting…" muted spinner action={{ label: "Cancel", onClick: () => cancelConnect(c) }} />
+        )}
         {cOpen && dbl?.error && <ErrorRow depth={depth + 1} text={dbl.error} onRetry={() => loadDbs(c)} />}
         {cOpen &&
           dbl?.data?.map((db) => {
@@ -534,7 +561,9 @@ export function Sidebar(props: Props) {
                     ])
                   }
                 />
-                {dOpen && ol?.loading && <Row depth={depth + 2} label="Loading…" muted spinner />}
+                {dOpen && ol?.loading && (
+                  <Row depth={depth + 2} label="Loading…" muted spinner action={{ label: "Cancel", onClick: () => cancelOpenDatabase(c, db) }} />
+                )}
                 {dOpen && ol?.error && <ErrorRow depth={depth + 2} text={ol.error} onRetry={() => loadObjs(c, db)} />}
                 {dOpen &&
                   ol?.data &&
@@ -721,6 +750,8 @@ function Row(props: {
   /** Icon to show in place of `glyph`. */
   node?: React.ReactNode;
   spinner?: boolean;
+  /** A small button at the end of the row, such as Cancel. */
+  action?: { label: string; onClick: () => void };
   selected?: boolean;
   dropActive?: boolean;
   dnd?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean };
@@ -767,6 +798,18 @@ function Row(props: {
         <Highlight text={props.label} query={props.hl} />
       </span>
       {props.count !== undefined && <span className="tree-count">{props.count}</span>}
+      {props.action && (
+        <button
+          className="tree-action"
+          onClick={(e) => {
+            e.stopPropagation();
+            props.action!.onClick();
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          {props.action.label}
+        </button>
+      )}
     </div>
   );
 }

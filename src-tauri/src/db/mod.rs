@@ -10,9 +10,12 @@ mod ssh;
 mod tls;
 
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub type DbResult<T> = Result<T, String>;
+
+/// How long opening a session (connect, handshake and login) may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -193,12 +196,33 @@ impl Session {
             cfg
         };
 
-        let kind = match driver {
-            Driver::Mysql | Driver::Mariadb => Kind::Mysql(mysql::MysqlSession::connect(cfg, db).await?),
-            Driver::Postgres => Kind::Postgres(postgres::PgSession::connect(cfg, db).await?),
-            Driver::Sqlite => Kind::Sqlite(sqlite::SqliteSession::connect(cfg).await?),
-            Driver::Mssql => Kind::Mssql(mssql::MssqlSession::connect(cfg, db).await?),
-            Driver::Oracle => Kind::Oracle(oracle::OracleSession::connect(cfg, db).await?),
+        let open = async {
+            Ok::<_, String>(match driver {
+                Driver::Mysql | Driver::Mariadb => Kind::Mysql(mysql::MysqlSession::connect(cfg, db).await?),
+                Driver::Postgres => Kind::Postgres(postgres::PgSession::connect(cfg, db).await?),
+                Driver::Sqlite => Kind::Sqlite(sqlite::SqliteSession::connect(cfg).await?),
+                Driver::Mssql => Kind::Mssql(mssql::MssqlSession::connect(cfg, db).await?),
+                Driver::Oracle => Kind::Oracle(oracle::OracleSession::connect(cfg, db).await?),
+            })
+        };
+        // A server that drops packets (or accepts but never answers) would
+        // otherwise leave the connection "Connecting..." forever.
+        let kind = match tokio::time::timeout(CONNECT_TIMEOUT, open).await {
+            Ok(kind) => kind?,
+            Err(_) => {
+                let target = if tunnel.is_some() {
+                    "the server through the SSH tunnel".to_string()
+                } else {
+                    let host = if cfg.host.trim().is_empty() { "localhost" } else { cfg.host.trim() };
+                    let port = if cfg.port == 0 { default_port(driver) } else { cfg.port };
+                    format!("{host}:{port}")
+                };
+                return Err(format!(
+                    "Connection timed out: no answer from {target} after {} seconds. \
+                     The server may be down, or a firewall is blocking the port.",
+                    CONNECT_TIMEOUT.as_secs()
+                ));
+            }
         };
         Ok(Session { kind, _ssh: tunnel })
     }
@@ -309,6 +333,17 @@ pub fn err<E: std::fmt::Display>(e: E) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs the network: 10.255.255.1 is unroutable, so packets are dropped.
+    #[tokio::test]
+    #[ignore]
+    async fn unanswered_connect_times_out() {
+        let cfg = ConnectionConfig { driver: Some(Driver::Mysql), host: "10.255.255.1".into(), port: 3306, user: "x".into(), ..Default::default() };
+        let start = Instant::now();
+        let e = Session::connect(&cfg, None).await.err().expect("must fail");
+        assert!(e.contains("timed out"), "{e}");
+        assert!(start.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(3));
+    }
 
     #[tokio::test]
     async fn sqlite_round_trip() {

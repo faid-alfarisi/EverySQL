@@ -111,6 +111,11 @@ input[type="checkbox"] { height: auto; }
 .tree-glyph { color: var(--muted); width: 14px; text-align: center; flex: none; }
 .tree-label { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .tree-count { color: var(--muted); font-size: 11px; }
+.tree-action {
+  flex: none; font: inherit; font-size: 11px; line-height: 16px; padding: 0 8px; margin-right: 4px;
+  border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--fg, inherit); cursor: pointer;
+}
+.tree-action:hover { border-color: var(--danger); color: var(--danger); }
 .tree-error { color: var(--danger); font-size: 12px; padding: 4px 8px; white-space: pre-wrap; word-break: break-word; display: grid; gap: 4px; justify-items: start; }
 .tree-empty { padding: 24px 16px; text-align: center; color: var(--muted); }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }

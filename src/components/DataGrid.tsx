@@ -230,7 +230,17 @@ export function DataGrid(props: DataGridProps) {
     setAnchor(r);
   };
 
+  /** Nothing selected: no current cell, no block, no ticked rows (so the wheel scrolls again). */
+  const clearSelection = () => {
+    setSel(null);
+    setBlock(null);
+    blockRef.current = null;
+    setPicked(new Set());
+    setAnchor(null);
+  };
+
   const selectCell = (r: number, c: number, mods: { ctrl?: boolean; shift?: boolean } = {}) => {
+    freeWheel.current = false;
     setSel({ r, c });
     setBlock(null);
     pickRow(r, mods);
@@ -426,7 +436,7 @@ export function DataGrid(props: DataGridProps) {
         return pickRow(r, { ctrl: true });
       case "Escape":
         if ((pending || newRows.length) && props.onCancelPending) return props.onCancelPending();
-        return pickRow(r, {});
+        return clearSelection();
       case "Backspace":
         e.preventDefault();
         return startEdit(r, c, "");
@@ -456,9 +466,19 @@ export function DataGrid(props: DataGridProps) {
 
   // Mouse wheel moves the current row (like Navicat) once a cell is selected.
   const wheelAcc = useRef(0);
+  /** Set by a click on the scrollbar or empty space; picking a cell again clears it. */
+  const freeWheel = useRef(false);
   const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
   wheelRef.current = (e: WheelEvent) => {
     if (picker || !props.wheelMovesRow || !sel || e.shiftKey || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (!editing) {
+      // The wheel scrolls instead (keeping the selection) when several rows or
+      // cells are selected, after a click on the scrollbar or empty space, or
+      // once the selected row is out of view.
+      if (picked.size > 1 || blockSize > 1 || freeWheel.current) return;
+      const rowTop = headH + sel.r * ROW_H;
+      if (rowTop + ROW_H <= scrollTop + headH || rowTop >= scrollTop + viewH) return;
+    }
     e.preventDefault();
     const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY;
     let steps: number;
@@ -649,6 +669,15 @@ export function DataGrid(props: DataGridProps) {
             if (e.button !== 0) return;
             e.preventDefault(); // no text selection on Shift-click
             scrollRef.current?.focus();
+            freeWheel.current = false;
+            // Unticking a row leaves it: unticking the last one clears the selection.
+            if (!e.shiftKey && picked.has(r)) {
+              if (picked.size === 1) return clearSelection();
+              pickRow(r, { ctrl: true });
+              if (sel?.r === r) setSel(null);
+              setBlock(null);
+              return;
+            }
             // The checkbox column toggles like Ctrl-click; Shift still selects a range.
             pickRow(r, { ctrl: !e.shiftKey || e.ctrlKey || e.metaKey, shift: e.shiftKey });
             if (!sel || sel.r !== r) setSel({ r, c: sel?.c ?? 0 });
@@ -755,6 +784,12 @@ export function DataGrid(props: DataGridProps) {
         if (t) props.onPaste(sel.r, sel.c, t);
       }}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      onMouseDown={(e) => {
+        // A click on the scrollbar or the empty space beside or below the rows
+        // keeps the selection but lets the wheel scroll.
+        const el = e.currentTarget;
+        if (e.target === el || e.target === el.firstElementChild) freeWheel.current = true;
+      }}
     >
       <div style={{ height: headH + rows.length * ROW_H, width: totalW, position: "relative" }}>
         <div className={"grid-header" + (props.columnTypes ? " typed" : "")} style={{ width: totalW, height: headH }}>
@@ -765,7 +800,7 @@ export function DataGrid(props: DataGridProps) {
               className="row-check"
               checked={rows.length > 0 && picked.size === rows.length}
               disabled={!rows.length}
-              onChange={() => (picked.size === rows.length ? setPicked(new Set()) : selectAll())}
+              onChange={() => (picked.size ? clearSelection() : selectAll())}
             />
             {picked.size > 0 && <span className="picked-count">{picked.size}</span>}
           </div>

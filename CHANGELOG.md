@@ -1,0 +1,65 @@
+# Changelog
+
+Every push to `main` is released as the next patch version. Add a section for
+the next version (or under `## Unreleased`) with the change: the release takes
+its notes from the section matching its version, else from `Unreleased`.
+
+## 1.0.4 — 2026-12-14
+
+- Connecting gives up after 20 seconds with a clear "Connection timed out"
+  error, instead of showing "Connecting…" forever when a server doesn't answer.
+- **Cancel** button on the "Connecting…" row (and on a database's
+  "Loading…" row) stops the attempt right away.
+- A slow or unreachable server no longer holds up other connections: each
+  connection opens on its own.
+- Grid: clear the selection by unticking the row's checkbox (or the header
+  checkbox), or by pressing Esc.
+- Grid: the mouse wheel moves the selected row only when a single row is
+  selected. With several rows or cells selected, after clicking the scrollbar
+  or the empty space beside the rows, or once the selected row is out of view,
+  it scrolls normally and keeps the selection.
+
+## 1.0.3 — 2026-12-13
+
+- Grid: the … date picker stays on a date/datetime cell while editing it;
+  F4 or Alt+↓ open it from the editor.
+- Grid: a click edits multi-line values in place too (↑/↓ move between
+  lines, Ctrl+Enter or Alt+Enter adds a line, Enter saves).
+
+## 1.0.2 — 2026-12-13
+
+- Tree: connection icons are gray until connected; databases and schemas are
+  gray until opened and green after. Double-click connects or opens (a single
+  click only selects).
+- Tree: Tables, Views and Functions always show under a database or schema,
+  with Tables open. Functions lists stored functions and procedures
+  (MySQL, MariaDB, PostgreSQL, SQL Server, Oracle); double-click one to see
+  its definition.
+- Grid: paste copied rows (Ctrl+V) as new rows below the last row.
+  Auto-increment ids stay (Default).
+- Grid: unsaved new and edited rows are pink.
+- Grid: Set to DEFAULT (right-click a cell, or the Edit menu).
+- Grid: drag, Shift-click or Shift+arrows select a block of cells, which
+  copies as tab-separated text. A quick click edits; a held click only selects.
+
+## 1.0.1 — 2026-12-13
+
+- More logins: MySQL `sha256_password`, plain-text (LDAP/PAM, only over SSL
+  or SSH) and pre-4.1 passwords; MariaDB PAM, `ed25519` and `parsec`;
+  SQL Server `DOMAIN\user` as another Windows account.
+- SSL client certificates (PEM) for MySQL, MariaDB and PostgreSQL.
+- Fixed: MySQL "Use SSL/TLS" failed every connection.
+- A wrong user name on MySQL 8 now says "Access denied" instead of
+  "Unknown authentication plugin".
+
+## 1.0.0 — 2026-12-13
+
+First release.
+
+- MySQL, MariaDB, PostgreSQL, SQL Server, Oracle and SQLite.
+- Saved connections in folders, SSH and HTTP tunnels, portable mode
+  (one JSON file next to the exe), export and import of connections.
+- Object tree, query editor with highlighting and autocompletion, results
+  grid, table data editing with Filter & Sort, structure and DDL views.
+- Execute SQL file, Dump SQL file, Copy table to….
+- Remembers window and sidebar size; Help › Check for Updates.

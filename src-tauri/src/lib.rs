@@ -13,33 +13,67 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 struct AppState {
     store: ConfigStore,
     /// Open sessions keyed by "connection id \u{1} database".
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// One gate per session key while it connects: two requests for the same
+    /// key share one connect, and a slow server never holds up the others.
+    connecting: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Per connection id, bumped by `cancel_connect` to abort connects in progress.
+    connect_cancels: std::sync::Mutex<HashMap<String, watch::Sender<u64>>>,
     /// Set by `cancel_file` to stop a running `execute_file`.
     cancel: AtomicBool,
 }
+
+const CONNECT_CANCELLED: &str = "Connection cancelled";
 
 fn session_key(id: &str, database: Option<&str>) -> String {
     format!("{id}\u{1}{}", database.unwrap_or(""))
 }
 
 impl AppState {
+    async fn open_session(&self, key: &str) -> Option<Arc<Session>> {
+        self.sessions.lock().await.get(key).filter(|s| !s.is_closed()).cloned()
+    }
+
     async fn session(&self, id: &str, database: Option<&str>) -> DbResult<Arc<Session>> {
         let key = session_key(id, database);
-        let mut sessions = self.sessions.lock().await;
-        if let Some(s) = sessions.get(&key) {
-            if !s.is_closed() {
-                return Ok(s.clone());
-            }
+        if let Some(s) = self.open_session(&key).await {
+            return Ok(s);
+        }
+        // Subscribe first, so a cancel while waiting at the gate counts too.
+        let mut cancelled = self.connect_cancel_rx(id);
+        let gate = self.connecting.lock().unwrap().entry(key.clone()).or_default().clone();
+        let _turn = tokio::select! {
+            g = gate.lock() => g,
+            _ = cancelled.changed() => return Err(CONNECT_CANCELLED.into()),
+        };
+        // Someone else may have connected while this one waited.
+        if let Some(s) = self.open_session(&key).await {
+            return Ok(s);
         }
         let cfg = self.store.get(id)?;
-        let session = Arc::new(Session::connect(&cfg, database).await?);
-        sessions.insert(key, session.clone());
+        let session = tokio::select! {
+            r = Session::connect(&cfg, database) => Arc::new(r?),
+            _ = cancelled.changed() => return Err(CONNECT_CANCELLED.into()),
+        };
+        self.sessions.lock().await.insert(key, session.clone());
         Ok(session)
+    }
+
+    fn connect_cancel_rx(&self, id: &str) -> watch::Receiver<u64> {
+        let mut map = self.connect_cancels.lock().unwrap();
+        map.entry(id.to_string()).or_insert_with(|| watch::channel(0).0).subscribe()
+    }
+
+    /// Aborts every connect in progress for this connection.
+    fn cancel_connects(&self, id: &str) {
+        if let Some(tx) = self.connect_cancels.lock().unwrap().get(id) {
+            tx.send_modify(|n| *n += 1);
+        }
     }
 }
 
@@ -89,7 +123,14 @@ async fn close_database_sessions(state: tauri::State<'_, AppState>, id: String, 
     Ok(())
 }
 
+/// Stops connecting to a server that is slow to answer (the "Connecting..." row).
+#[tauri::command]
+fn cancel_connect(state: tauri::State<'_, AppState>, id: String) {
+    state.cancel_connects(&id);
+}
+
 async fn drop_sessions(state: &AppState, id: &str) {
+    state.cancel_connects(id);
     let prefix = format!("{id}\u{1}");
     state.sessions.lock().await.retain(|k, _| !k.starts_with(&prefix));
 }
@@ -298,6 +339,8 @@ pub fn run() {
             app.manage(AppState {
                 store: ConfigStore::new(dir),
                 sessions: Mutex::new(HashMap::new()),
+                connecting: Default::default(),
+                connect_cancels: Default::default(),
                 cancel: AtomicBool::new(false),
             });
             app.manage(window::Tracker::default());
@@ -313,6 +356,7 @@ pub fn run() {
             delete_connection,
             test_connection,
             disconnect,
+            cancel_connect,
             close_database_sessions,
             execute,
             read_text_file,
