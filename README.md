@@ -22,7 +22,7 @@ Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...); s
 ## Features
 
 - Saved connections, grouped in **folders**. Nest folders with `/` (e.g. `Clients/Acme`). Drag connections and folders to move them, or right-click → *Move to folder…*.
-- **Portable**: connections, folders and settings live in one JSON file named after the executable (`EverySQL.exe` → `EverySQL.json`), next to it (see below).
+- **Portable**: connections, folders and settings live in one file, `EverySQL.json`, next to the program (see below).
 - **SSH tunnel** (password or private key) and **HTTP tunnel** for MySQL, MariaDB and PostgreSQL. The HTTP tunnel works with the `ntunnel_mysql.php` / `ntunnel_pgsql.php` scripts Navicat uses, so servers already set up for Navicat work as they are.
 - **Logins**: MySQL `caching_sha2_password`, `mysql_native_password`, `sha256_password`, plain-text (LDAP/PAM, only over SSL or SSH) and pre-4.1 passwords; MariaDB `ed25519`, `parsec` and PAM; PostgreSQL password, MD5 and SCRAM-SHA-256; SQL Server logins, your Windows login (empty user) or another Windows account (`DOMAIN\user`).
 - **SSL client certificates** (PEM) for MySQL, MariaDB and PostgreSQL, for servers that require one (`REQUIRE X509`, `clientcert`).
@@ -48,18 +48,16 @@ Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...); s
 
 ## Portable mode
 
-Connections, folders and settings are stored in one file named after the program, in the same folder as the program:
+Connections, folders and settings are stored in one file, `EverySQL.json`, in the same folder as the program:
 
 | | |
 |---|---|
-| Windows | `EverySQL.json` next to `EverySQL.exe` |
-| macOS | `EverySQL.json` next to `EverySQL.app` |
-| Linux | `<name>.json` next to the `.AppImage` |
+| Windows | next to the `.exe` |
+| macOS | next to `EverySQL.app` |
+| Linux | next to the `.AppImage` |
 
+The name stays the same whatever the program file is called, so a newer `EverySQL_<version>_x64-portable.exe` dropped into the same folder picks up your connections as they are.
 Copy the folder to another computer or a USB stick and the connections come along.
-Copies of the program under other names in the same folder (`EverySQL Work.exe`, `EverySQL Home.exe`) each keep their own file and settings.
-An `everysql-connections.json` from before 1.0 is copied to the new name on first start.
-
 Passwords (database, SSH and HTTP) are **encrypted** in that file with AES-256-GCM. The key is built into EverySQL so the file still works on another computer, which means anyone with EverySQL can use it: keep the folder private.
 
 If the program's folder isn't writable (e.g. installed under `Program Files`), EverySQL falls back to the per-user config folder.

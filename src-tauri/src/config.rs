@@ -1,10 +1,10 @@
 //! Saved connection profiles, kept in one JSON file.
 //!
-//! Portable mode (the default): a JSON file named after the executable
-//! (`EverySQL.exe` → `EverySQL.json`) sits next to it and holds everything,
-//! passwords included (encrypted, see `secret.rs`), plus the app settings, so
-//! the folder can be copied to another machine as is. Copies of the exe under
-//! other names in the same folder each get their own file.
+//! Portable mode (the default): `EverySQL.json` sits next to the executable,
+//! whatever the exe is called (release files carry the version in their
+//! name), and holds everything, passwords included (encrypted, see
+//! `secret.rs`), plus the app settings, so the folder can be copied to
+//! another machine as is.
 //!
 //! If that folder is not writable (for example Program Files or a read-only
 //! AppImage), the file goes to the per-user config folder instead and
@@ -18,9 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const KEYRING_SERVICE: &str = "EverySQL";
-/// The file name used before 1.0; carried over to the new name on first run.
-pub const OLD_PORTABLE_FILE: &str = "everysql-connections.json";
-#[cfg(test)]
+/// The portable data file, next to the program.
 pub const PORTABLE_FILE: &str = "EverySQL.json";
 
 #[derive(Serialize, Deserialize, Default)]
@@ -108,13 +106,10 @@ impl ConfigStore {
     pub fn new(user_config_dir: PathBuf) -> Self {
         let legacy = user_config_dir.join("connections.json");
         if let Some(dir) = portable_dir() {
-            let path = dir.join(format!("{}.json", exe_stem()));
+            let path = dir.join(PORTABLE_FILE);
             if path.exists() || can_create(&path) {
                 let store = ConfigStore { path, portable: true, lock: Mutex::new(()) };
-                let old = dir.join(OLD_PORTABLE_FILE);
-                if !store.path.exists() && old.exists() {
-                    let _ = std::fs::copy(&old, &store.path);
-                } else if !store.path.exists() && legacy.exists() {
+                if !store.path.exists() && legacy.exists() {
                     store.migrate_from(&legacy);
                 }
                 store.encrypt_plain_passwords();
@@ -441,23 +436,6 @@ fn portable_dir() -> Option<PathBuf> {
         }
     }
     Some(dir)
-}
-
-/// The executable's name without extension ("EverySQL", "EverySQL 1", "everysql").
-/// For an AppImage, the AppImage file's name.
-fn exe_stem() -> String {
-    let mut exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
-    if cfg!(target_os = "macos") {
-        // Name the file after the .app bundle the user sees, not the binary inside it.
-        if let Some(app) = exe.as_deref().and_then(|e| e.ancestors().find(|p| p.extension().is_some_and(|x| x == "app"))) {
-            exe = Some(app.to_path_buf());
-        }
-    }
-    exe.as_deref()
-        .and_then(Path::file_stem)
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "EverySQL".into())
 }
 
 fn can_create(path: &Path) -> bool {

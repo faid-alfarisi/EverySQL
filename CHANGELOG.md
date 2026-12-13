@@ -4,6 +4,13 @@ Every push to `main` is released as the next patch version. Add a section for
 the next version (or under `## Unreleased`) with the change: the release takes
 its notes from the section matching its version, else from `Unreleased`.
 
+## 1.0.5 — 2026-12-14
+
+- The portable data file is always `EverySQL.json`, whatever the program
+  file is called, so a new `EverySQL_<version>_x64-portable.exe` in the same
+  folder keeps your connections without renaming anything. (Older versions
+  named it after the exe: rename such a file to `EverySQL.json` once.)
+
 ## 1.0.4 — 2026-12-14
 
 - Connecting gives up after 20 seconds with a clear "Connection timed out"
