@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, DbObject, Tab } from "./types";
 import { api, errorText } from "./api";
 import { Sidebar, type Refresh } from "./components/Sidebar";
@@ -10,6 +10,11 @@ import { QueryTab } from "./components/QueryTab";
 import { TableTab } from "./components/TableTab";
 import { DesignTab } from "./components/DesignTab";
 import { driverInfo } from "./dialect";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { MenuBar, editCommand, type MenuEntry, type TopMenu } from "./components/MenuBar";
+import { AboutDialog } from "./components/AboutDialog";
+import { ExportConnectionsDialog, SettingsDialog, importConnectionsFromFile } from "./components/SettingsDialog";
+import { availableCommands, runCommand } from "./commands";
 import "./styles.css";
 
 let tabSeq = 0;
@@ -25,6 +30,10 @@ export default function App() {
   const [folders, setFolders] = useState<string[]>([]);
   const [storeInfo, setStoreInfo] = useState<{ path: string; portable: boolean } | null>(null);
   const [tool, setTool] = useState<React.ReactNode>(null);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState<{ connId: string; db: string; n: number } | null>(null);
 
   const reload = () =>
@@ -135,11 +144,162 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "w" && activeId) {
         e.preventDefault();
         closeTab(activeId);
+      } else if (e.key === "F5" && !mod) {
+        // Refresh the active tab instead of reloading the whole app.
+        e.preventDefault();
+        runCommand("refresh");
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "o" && !e.defaultPrevented) {
+        e.preventDefault();
+        openSqlFile();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "s" && !e.defaultPrevented) {
+        if (runCommand("save")) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  const activeTab = tabs.find((t) => t.id === activeId);
+  const activeConn = connections.find((c) => c.id === activeTab?.connId);
+
+  /** Opens a .sql file in a new query tab, on the active tab's connection and database. */
+  const openSqlFile = async () => {
+    const path = await openDialog({ filters: [{ name: "SQL", extensions: ["sql", "txt"] }, { name: "All files", extensions: ["*"] }] });
+    if (typeof path !== "string") return;
+    try {
+      const sql = await api.readTextFile(path);
+      addTab({
+        id: newId(),
+        kind: "query",
+        title: path.split(/[\\/]/).pop() ?? path,
+        connId: activeConn?.id ?? connections[0]?.id,
+        database: activeTab && "database" in activeTab ? activeTab.database : undefined,
+        initialSql: sql,
+        filePath: path,
+      });
+    } catch (e) {
+      await message(errorText(e), { title: "Could not open file", kind: "error" });
+    }
+  };
+
+  const importConnections = async () => {
+    const r = await importConnectionsFromFile();
+    if (!r) return;
+    if (r.ok) reload();
+    await message(r.text, { title: "Import connections", kind: r.ok ? "info" : "error" });
+  };
+
+  const closeAllTabs = async () => {
+    const dirty = tabs.filter((t) => t.kind !== "query" && t.dirty);
+    if (dirty.length && !(await ask(`${dirty.length} tab(s) have unsaved changes. Close all and discard them?`, { title: "Unsaved changes", kind: "warning" }))) return;
+    setTabs([]);
+    setActiveId(null);
+  };
+
+  const exit = async () => {
+    const dirty = tabs.filter((t) => t.kind !== "query" && t.dirty);
+    if (dirty.length && !(await ask(`${dirty.length} tab(s) have unsaved changes. Exit and discard them?`, { title: "Unsaved changes", kind: "warning" }))) return;
+    getCurrentWindow().close().catch(() => {});
+  };
+
+  const menus: TopMenu[] = [
+    {
+      title: "File",
+      items: () => {
+        const cmd = availableCommands();
+        return [
+          { label: "New Connection…", run: () => setDialog(emptyConnection()) },
+          { label: "New Query", shortcut: "Ctrl+T", run: () => newQuery(activeConn, activeTab && "database" in activeTab ? activeTab.database : undefined) },
+          { separator: true },
+          { label: "Open SQL File…", shortcut: "Ctrl+O", run: openSqlFile },
+          { label: "Save", shortcut: "Ctrl+S", run: cmd.save },
+          { label: "Save As…", run: cmd.saveAs },
+          { separator: true },
+          { label: "Import Connections…", run: importConnections },
+          { label: "Export Connections…", run: connections.length ? () => setExportOpen(true) : undefined },
+          { separator: true },
+          { label: "Close Tab", shortcut: "Ctrl+W", run: activeId ? () => closeTab(activeId) : undefined },
+          { label: "Close All Tabs", run: tabs.length ? closeAllTabs : undefined },
+          { separator: true },
+          { label: "Exit", run: exit },
+        ];
+      },
+    },
+    {
+      title: "Edit",
+      items: () => {
+        const cmd = availableCommands();
+        return [
+          { label: "Undo", shortcut: "Ctrl+Z", run: () => editCommand("z") },
+          { label: "Redo", shortcut: "Ctrl+Y", run: () => editCommand("y") },
+          { separator: true },
+          { label: "Cut", shortcut: "Ctrl+X", run: () => editCommand("x") },
+          { label: "Copy", shortcut: "Ctrl+C", run: () => editCommand("c") },
+          { label: "Paste", shortcut: "Ctrl+V", run: () => editCommand("v") },
+          { label: "Select All", shortcut: "Ctrl+A", run: () => editCommand("a") },
+          { separator: true },
+          { label: "Add Row", run: cmd.addRow },
+          { label: "Delete Rows", shortcut: "Shift+Del", run: cmd.deleteRows },
+          { label: "Save Row", shortcut: "Ctrl+S", run: cmd.postRow },
+          { label: "Discard Row Changes", shortcut: "Esc", run: cmd.discardRow },
+          { separator: true },
+          { label: "Set to NULL", run: cmd.setNull },
+          { label: "Set to Empty String", run: cmd.setEmpty },
+          { label: "Generate Random UUID", run: cmd.generateUuid },
+          { label: "Pick Date / Time…", shortcut: "F4", run: cmd.pickDate },
+        ];
+      },
+    },
+    {
+      title: "View",
+      items: () => {
+        const cmd = availableCommands();
+        return [
+          { label: "Sidebar", checked: !sidebarHidden, run: () => setSidebarHidden((v) => !v) },
+          { label: "Cell Editor", run: cmd.cellEditor },
+          { label: "Filter & Sort", run: cmd.filterSort },
+          { separator: true },
+          { label: "Refresh", shortcut: "F5", run: cmd.refresh },
+        ];
+      },
+    },
+    {
+      title: "Tools",
+      items: () => {
+        const cmd = availableCommands();
+        const db = activeTab && "database" in activeTab ? activeTab.database : undefined;
+        return [
+          {
+            label: "Execute SQL File…",
+            run: activeConn
+              ? () => executeFile(activeConn, db, () => db && setRefreshSignal((s) => ({ connId: activeConn.id, db, n: (s?.n ?? 0) + 1 })))
+              : undefined,
+          },
+          { label: "Design Table", run: cmd.designTable },
+          { separator: true },
+          { label: "Run Query", shortcut: "Ctrl+Enter", run: cmd.runQuery },
+          { separator: true },
+          { label: "Settings…", run: () => setSettingsOpen(true) },
+        ];
+      },
+    },
+    {
+      title: "Window",
+      items: (): MenuEntry[] => [
+        ...tabs.map((t) => ({
+          label: (t.kind !== "query" && t.dirty ? "• " : "") + t.title + (t.kind === "design" ? " (design)" : ""),
+          checked: t.id === activeId,
+          run: () => setActiveId(t.id),
+        })),
+        ...(tabs.length ? [{ separator: true }] : [{ label: "No open tabs" }]),
+        ...(tabs.length ? [{ label: "Close All Tabs", run: closeAllTabs }] : []),
+      ],
+    },
+    {
+      title: "Help",
+      items: () => [{ label: "About EverySQL", run: () => setAbout(true) }],
+    },
+  ];
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -155,11 +315,8 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          <span className="logo">◆</span> EverySQL
-        </div>
-        <button className="btn" onClick={() => setDialog(emptyConnection())}>＋ Connection</button>
-        <button className="btn" onClick={() => newQuery()} title="New query (Ctrl+T)">New query</button>
+        <span className="logo" title="EverySQL">◆</span>
+        <MenuBar menus={menus} />
         <div className="spacer" />
         {loadError && <span className="error-text small">{loadError}</span>}
         {storeInfo && (
@@ -170,7 +327,7 @@ export default function App() {
       </header>
 
       <div className="main">
-        <div style={{ width: sidebarW }} className="sidebar-wrap">
+        <div style={{ width: sidebarW, display: sidebarHidden ? "none" : undefined }} className="sidebar-wrap">
           <Sidebar
             connections={connections}
             folders={folders}
@@ -214,7 +371,7 @@ export default function App() {
             onNewQuery={newQuery}
           />
         </div>
-        <div className="vsplitter" onMouseDown={startResize} />
+        {!sidebarHidden && <div className="vsplitter" onMouseDown={startResize} />}
 
         <div className="workspace">
           {tabs.length > 0 && (
@@ -266,6 +423,7 @@ export default function App() {
                     database={t.database}
                     initialSql={t.initialSql}
                     filePath={t.filePath}
+                    active={t.id === activeId}
                     onTitle={(title) => setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, title } : x)))}
                   />
                 ) : t.kind === "design" ? (
@@ -299,6 +457,7 @@ export default function App() {
                         schema={t.schema}
                         table={t.table}
                         objectType={t.objectType}
+                        active={t.id === activeId}
                         onOpenQuery={(sql) => newQuery(conn, t.database, sql)}
                         onDesign={() => openDesign(conn, t.database, t.schema, t.table)}
                         onDirty={(dirty) => setTabs((ts) => ts.map((x) => (x.id === t.id && x.kind === "table" && !!x.dirty !== dirty ? { ...x, dirty } : x)))}
@@ -313,6 +472,9 @@ export default function App() {
       </div>
 
       {tool}
+      {about && <AboutDialog onClose={() => setAbout(false)} />}
+      {settingsOpen && <SettingsDialog storePath={storeInfo?.path} onClose={() => setSettingsOpen(false)} />}
+      {exportOpen && <ExportConnectionsDialog connections={connections} onClose={() => setExportOpen(false)} />}
       {dialog && (
         <ConnectionDialog
           initial={dialog}

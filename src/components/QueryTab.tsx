@@ -1,3 +1,4 @@
+import { useCommands } from "../commands";
 import { useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { keymap } from "@codemirror/view";
@@ -9,6 +10,7 @@ import { api, errorText, listDatabases, listObjects } from "../api";
 import { databaseLabel } from "../dialect";
 import { ResultsPanel } from "./ResultsPanel";
 import { useDarkMode } from "../theme";
+import { getSettings, useSettings } from "../settings";
 
 const DIALECTS = { mysql: MySQL, mariadb: MariaSQL, postgres: PostgreSQL, mssql: MSSQL, oracle: PLSQL, sqlite: SQLite };
 
@@ -18,6 +20,8 @@ interface Props {
   database?: string;
   initialSql?: string;
   filePath?: string;
+  /** The visible tab: only it answers the menu bar. */
+  active?: boolean;
   onTitle: (title: string) => void;
 }
 
@@ -35,6 +39,7 @@ export function QueryTab(props: Props) {
   const editorRef = useRef<ReactCodeMirrorRef>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const dark = useDarkMode();
+  const { editorFontSize } = useSettings();
 
   const conn = connections.find((c) => c.id === connId);
   const driver: Driver | undefined = conn?.driver;
@@ -94,7 +99,7 @@ export function QueryTab(props: Props) {
       // Postgres/SQL Server need the session on that database; for MySQL and
       // Oracle the database picks the session's default schema.
       const db = conn.driver === "sqlite" ? undefined : database || undefined;
-      setResults(await api.execute(conn.id, db, text, { split: !single }));
+      setResults(await api.execute(conn.id, db, text, { split: !single, maxRows: getSettings().queryMaxRows }));
     } catch (e) {
       setResults([{ sql: text, columns: [], rows: [], rowsAffected: null, truncated: false, elapsedMs: 0, error: errorText(e) }]);
     } finally {
@@ -133,6 +138,12 @@ export function QueryTab(props: Props) {
   // Keyboard shortcuts read the latest state through a ref.
   const actions = useRef({ run, saveFile, openFile });
   actions.current = { run, saveFile, openFile };
+  useCommands(props.active ?? true, () => ({
+    save: () => saveFile(),
+    saveAs: () => saveFile(true),
+    openFile,
+    ...(conn && !running ? { runQuery: () => run(false) } : {}),
+  }));
 
   const extensions = useMemo(
     () => [
@@ -201,6 +212,7 @@ export function QueryTab(props: Props) {
         <div className="editor" style={{ height: `${editorPct}%` }}>
           <CodeMirror
             ref={editorRef}
+            style={{ fontSize: editorFontSize, height: "100%" }}
             value={sql}
             onChange={setSql}
             height="100%"

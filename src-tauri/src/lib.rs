@@ -1,5 +1,6 @@
 mod config;
 mod db;
+mod secret;
 mod split;
 
 use config::ConfigStore;
@@ -120,6 +121,31 @@ async fn execute(
 #[tauri::command]
 fn store_info(state: tauri::State<'_, AppState>) -> config::StoreInfo {
     state.store.info()
+}
+
+#[tauri::command]
+fn get_settings(state: tauri::State<'_, AppState>) -> serde_json::Value {
+    state.store.settings()
+}
+
+#[tauri::command]
+fn save_settings(state: tauri::State<'_, AppState>, settings: serde_json::Value) -> DbResult<()> {
+    state.store.save_settings(settings)
+}
+
+#[tauri::command]
+fn export_connections(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    ids: Option<Vec<String>>,
+    include_passwords: bool,
+) -> DbResult<usize> {
+    state.store.export(std::path::Path::new(&path), ids.as_deref(), include_passwords)
+}
+
+#[tauri::command]
+fn import_connections(state: tauri::State<'_, AppState>, path: String) -> DbResult<config::ImportSummary> {
+    state.store.import(std::path::Path::new(&path))
 }
 
 #[tauri::command]
@@ -276,6 +302,10 @@ pub fn run() {
             write_text_file,
             append_text_file,
             store_info,
+            get_settings,
+            save_settings,
+            export_connections,
+            import_connections,
             set_folder,
             rename_folder,
             list_folders,

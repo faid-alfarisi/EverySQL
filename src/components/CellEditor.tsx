@@ -1,3 +1,4 @@
+import { useSettings } from "../settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { EditorView, keymap } from "@codemirror/view";
@@ -32,6 +33,7 @@ const H_KEY = "everysql.cellEditorH";
 
 export function CellEditor({ cell, rowDirty, onChange, onSave, onDiscard, open, onToggle, focusKey }: Props) {
   const dark = useDarkMode();
+  const { editorFontSize } = useSettings();
   const cm = useRef<ReactCodeMirrorRef>(null);
   const [height, setHeight] = useState(() => Number(localStorage.getItem(H_KEY)) || 220);
   const [wrap, setWrap] = useState(true);
@@ -125,6 +127,7 @@ export function CellEditor({ cell, rowDirty, onChange, onSave, onDiscard, open, 
             <>
               <CodeMirror
                 ref={cm}
+                style={{ fontSize: editorFontSize, height: "100%" }}
                 value={shown ?? ""}
                 onChange={(v) => onChange?.(v)}
                 readOnly={readOnly}

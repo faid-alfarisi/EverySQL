@@ -25,6 +25,11 @@ export const api = {
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   writeTextFile: (path: string, contents: string) => invoke<void>("write_text_file", { path, contents }),
   appendTextFile: (path: string, contents: string) => invoke<void>("append_text_file", { path, contents }),
+  getSettings: () => invoke<Record<string, unknown> | null>("get_settings"),
+  saveSettings: (settings: Record<string, unknown>) => invoke<void>("save_settings", { settings }),
+  exportConnections: (path: string, ids: string[] | null, includePasswords: boolean) =>
+    invoke<number>("export_connections", { path, ids, includePasswords }),
+  importConnections: (path: string) => invoke<{ added: number; updated: number }>("import_connections", { path }),
   storeInfo: () => invoke<{ path: string; portable: boolean }>("store_info"),
   listFolders: () => invoke<string[]>("list_folders"),
   createFolder: (path: string) => invoke<void>("create_folder", { path }),

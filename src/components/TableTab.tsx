@@ -7,6 +7,8 @@ import { errorText, queryOne } from "../api";
 import * as D from "../dialect";
 import { DataGrid } from "./DataGrid";
 import { CellEditor } from "./CellEditor";
+import { useCommands } from "../commands";
+import { PAGE_SIZES, getSettings, useSettings } from "../settings";
 import { dateKindOf } from "./DatePicker";
 import { useDarkMode } from "../theme";
 import { activeCount, buildOrder, buildWhere, emptyFilterSort, FilterSortPanel, newRule, type FilterSortState } from "./FilterSortPanel";
@@ -21,6 +23,8 @@ interface Props {
   onDesign: () => void;
   /** Whether the tab holds unsaved row edits. */
   onDirty?: (dirty: boolean) => void;
+  /** The visible tab: only it answers the menu bar. */
+  active?: boolean;
 }
 
 interface ColumnInfo {
@@ -31,7 +35,7 @@ interface ColumnInfo {
   key: string;
 }
 
-export function TableTab({ conn, database, schema, table, objectType, onOpenQuery, onDesign, onDirty }: Props) {
+export function TableTab({ conn, database, schema, table, objectType, onOpenQuery, onDesign, onDirty, active = true }: Props) {
   const d = conn.driver;
   const qualified = D.qualifiedName(d, database, schema, table);
   const sdb = D.sessionDb(d, database);
@@ -42,7 +46,8 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const [data, setData] = useState<QueryResult | null>(null);
   const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(200);
+  const [pageSize, setPageSize] = useState(() => getSettings().pageSize);
+  const settings = useSettings();
   const [fs, setFs] = useState<FilterSortState>(emptyFilterSort);
   const [showFs, setShowFs] = useState(false);
   const where = buildWhere(d, fs);
@@ -341,6 +346,46 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     applyFs({ ...fs, mode: "builder", rules: [...(fs.mode === "builder" ? fs.rules : []), rule] });
   };
 
+  const gridWrapRef = useRef<HTMLDivElement>(null);
+  /** Sends a key to the grid, as if typed there (used by menu commands the grid handles itself). */
+  const gridKey = (key: string) => {
+    const g = gridWrapRef.current?.querySelector<HTMLElement>(".grid");
+    if (!g) return;
+    g.focus();
+    g.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  };
+  const typeAt = (c: number) => columns.find((x) => x.name === data?.columns[c])?.type;
+
+  useCommands(active, () => {
+    const inData = view === "data" && !!data;
+    const cell = inData && editable && activeCell && activeCell.c < (data?.columns.length ?? 0) ? activeCell : null;
+    const setCell = (v: string | null) => cell && editCell(cell.r, cell.c, v);
+    const kind = cell ? dateKindOf(typeAt(cell.c), d === "oracle") : null;
+    return {
+      refresh: afterPost(view === "data" ? loadData : () => setView(view)),
+      ...(inData
+        ? {
+            filterSort: () => setShowFs((v) => !v),
+            cellEditor: toggleCellEditor,
+            ...(objectType === "table" && columns.length && !newRow
+              ? { addRow: () => (editable ? appendRow(activeCell?.c ?? 0) : setInserting(true)) }
+              : {}),
+            ...(editable && selectedRows.length ? { deleteRows: () => deleteRows(selectedRows) } : {}),
+            ...(rowDirty || newRow ? { save: () => postPending(), postRow: () => postPending(), discardRow: cancelPending } : {}),
+          }
+        : {}),
+      ...(cell
+        ? {
+            setNull: () => setCell(null),
+            setEmpty: () => setCell(""),
+            ...(uuidFit(typeAt(cell.c)) === "ok" ? { generateUuid: () => setCell(randomUuid()) } : {}),
+            ...(kind ? { pickDate: () => gridKey("F4") } : {}),
+          }
+        : {}),
+      ...(objectType === "table" ? { designTable: onDesign } : {}),
+    };
+  });
+
   const pages = total === null ? null : Math.max(1, Math.ceil(total / pageSize));
   const from = page * pageSize;
 
@@ -395,7 +440,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
             <FilterSortPanel driver={d} columns={data?.columns.length ? data.columns : columns.map((c) => c.name)} value={fs} onApply={applyFs} />
           )}
           {error && <pre className="error-banner" onClick={() => setError(null)} title="Click to dismiss">{error}</pre>}
-          <div className="grid-wrap">
+          <div className="grid-wrap" ref={gridWrapRef}>
             {loading && !data ? (
               <div className="results-placeholder"><span className="spinner" /> Loading…</div>
             ) : data ? (
@@ -405,14 +450,14 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                 rowNumberOffset={from}
                 onCommitEdit={editable ? editCell : undefined}
                 newRowIndex={newIndex}
-                columnTypes={data.columns.map((name) => columns.find((x) => x.name === name)?.type ?? null)}
+                columnTypes={!settings.showColumnTypes ? undefined : data.columns.map((name) => columns.find((x) => x.name === name)?.type ?? null)}
                 columnKinds={data.columns.map((name) => dateKindOf(columns.find((x) => x.name === name)?.type, d === "oracle"))}
                 onAppendRow={editable ? appendRow : undefined}
                 pending={pend}
                 onPostPending={() => postPending()}
                 onCancelPending={cancelPending}
                 focusCell={focusCell}
-                wheelMovesRow
+                wheelMovesRow={settings.wheelMovesRow}
                 onEditMultiline={() => {
                   if (!cellEditorOpen) toggleCellEditor();
                   setEditorFocus((n) => n + 1);
@@ -489,7 +534,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
             <button className="btn small" disabled={pages !== null ? page + 1 >= pages : (data?.rows.length ?? 0) < pageSize} onClick={afterPost(() => setPage((p) => p + 1))}>▶</button>
             <button className="btn small" disabled={pages === null || page + 1 >= pages} onClick={afterPost(() => pages && setPage(pages - 1))}>⏭</button>
             <select value={pageSize} onChange={(e) => { const n = Number(e.target.value); afterPost(() => { setPage(0); setPageSize(n); })(); }}>
-              {[100, 200, 500, 1000, 5000].map((n) => (
+              {[...new Set([...PAGE_SIZES, pageSize])].sort((a, b) => a - b).map((n) => (
                 <option key={n} value={n}>{n} / page</option>
               ))}
             </select>
