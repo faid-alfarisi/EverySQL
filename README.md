@@ -27,7 +27,7 @@ Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...). *
 - **Logins**: MySQL `caching_sha2_password`, `mysql_native_password`, `sha256_password`, plain-text (LDAP/PAM, only over SSL or SSH) and pre-4.1 passwords; MariaDB `ed25519`, `parsec` and PAM; PostgreSQL password, MD5 and SCRAM-SHA-256; SQL Server logins, your Windows login (empty user) or another Windows account (`DOMAIN\user`).
 - **SSL client certificates** (PEM) for MySQL, MariaDB and PostgreSQL, for servers that require one (`REQUIRE X509`, `clientcert`).
 - Menu bar, **Settings** (theme Auto/Light/Dark, page size, font size, ...), and **export / import** of connections.
-- Object tree: connection → database (Oracle: schema) → schema (PostgreSQL/SQL Server) → tables and views, with a filter box.
+- Object tree: connection → database (Oracle: schema) → schema (PostgreSQL/SQL Server) → Tables, Views and Functions (stored functions and procedures; double-click one to see its definition), with a filter box. Double-click to connect or open; icons are gray until connected or opened.
 - Query editor (CodeMirror) with per-dialect syntax highlighting and table-name autocompletion.
   - `Ctrl+Enter` / `F5` runs the selection, or the whole editor if nothing is selected, one statement at a time.
   - `Ctrl+Shift+Enter` sends the text as a single statement, for procedure bodies or `DELIMITER`-style blocks.
@@ -36,7 +36,7 @@ Every change is released as the next patch version (1.0.0, 1.0.1, 1.0.2, ...). *
 - Results grid: virtualized (handles thousands of rows), resizable columns, keyboard navigation, copy cell/row/CSV, export to CSV, multiple result sets plus a Messages tab.
 - Table tab:
   - **Data**: paging, plus **Filter & Sort**. Its *Builder* mode has conditions (=, ≠, <, >, contains, begins with, in list, between, is NULL, …) matched with AND/OR, and multi-column sort. *Text* mode takes raw `WHERE` and `ORDER BY`. You can also click a header to sort, or right-click a cell → *Filter: equals this value*.
-  - **Editing**: when the table has a primary key, double-click a cell to edit it, or add and delete rows.
+  - **Editing**: when the table has a primary key, click a cell to edit it, or add and delete rows. Edits stay pending (pink) until you leave the row or press Ctrl+S. Drag or Shift+arrows select a block of cells to copy; copied rows paste below the last row as new rows. *Set to NULL / empty string / DEFAULT* on right-click.
   - **Structure**: columns, types, nullability, defaults and keys.
   - **DDL**: the table's `CREATE` statement.
 - **Execute SQL file**: right-click a connection or database. Runs a `.sql` file statement by statement, with progress and an error list. It understands MySQL `DELIMITER`, SQL Server `GO` and Oracle `/`.

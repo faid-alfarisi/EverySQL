@@ -10,6 +10,9 @@ const HEADER_TYPED_H = 44;
 const typeWidth = (t: string | null | undefined) => (t ? Math.min(380, t.length * 6.6 + 26) : 0);
 const OVERSCAN = 10;
 
+/** An edit value meaning "the column's DEFAULT" (shown as "(Default)"). */
+export const DEFAULT_MARK = "\u0000DEFAULT\u0000";
+
 export interface DataGridProps {
   columns: string[];
   rows: (string | null)[][];
@@ -36,8 +39,15 @@ export interface DataGridProps {
   columnTypes?: (string | null)[];
   /** Per column: "date" or "datetime" gets a picker button on the selected cell. */
   columnKinds?: (DateKind | null)[];
-  /** Index of an unsaved new row (shown with "(Default)" in cells not typed into). */
-  newRowIndex?: number | null;
+  /**
+   * Values typed or pasted into unsaved new rows, which are the last `newRows.length` of `rows`.
+   * Cells not in a row's values show "(Default)".
+   */
+  newRows?: Record<number, string | null>[];
+  /** Whether "Set to DEFAULT" is offered for a row (SQLite can't UPDATE to DEFAULT). */
+  canSetDefault?: (row: number) => boolean;
+  /** Ctrl+V outside a cell editor, with the clipboard text, at the selected cell. */
+  onPaste?: (row: number, col: number, text: string) => void;
   /** ↓ (or Enter) on the last row asks for a new row; `c` is the current column. */
   onAppendRow?: (c: number) => void;
   /** Mouse wheel moves the selected row instead of scrolling (table tabs, like Navicat). */
@@ -79,14 +89,47 @@ export function DataGrid(props: DataGridProps) {
   // Multi-row selection, plus the row Shift ranges start from.
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
+  /**
+   * A block of cells from (r0, c0) to (r1, c1), picked by dragging, Shift-click or Shift+arrows.
+   * Null (or one cell) means just the selected cell.
+   */
+  const [block, setBlock] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
+  const blockRef = useRef(block);
+  blockRef.current = block;
+  /** The mouse press on a cell: a quick click edits, a held click or drag only selects. */
+  const press = useRef<{ r: number; c: number; t: number; moved: boolean } | null>(null);
   const cornerRef = useRef<HTMLInputElement>(null);
   /** "overwrite" (started by typing): arrows move between cells. "caret": arrows move the caret. */
   const [editing, setEditing] = useState<{ r: number; c: number; value: string; mode: "caret" | "overwrite" } | null>(null);
   /** Set once an inline edit is committed or cancelled, so the input's blur doesn't commit it again. */
   const editDone = useRef(false);
   const pending = props.pending ?? null;
-  const val = (r: number, c: number) => (pending && pending.r === r && c in pending.values ? pending.values[c] : rows[r][c]);
-  const isDirty = (r: number, c: number) => !!pending && pending.r === r && c in pending.values && pending.values[c] !== rows[r][c];
+  const newRows = props.newRows ?? [];
+  const newStart = rows.length - newRows.length;
+  const isNew = (r: number) => newRows.length > 0 && r >= newStart;
+  /** Values typed into a new row, or null for an existing row. */
+  const newVals = (r: number) => (isNew(r) ? newRows[r - newStart] : null);
+  const val = (r: number, c: number) => {
+    const v = pending && pending.r === r && c in pending.values ? pending.values[c] : rows[r][c];
+    return v === DEFAULT_MARK ? null : v;
+  };
+  /** Shows "(Default)": a new row's untouched cell, or a cell set to DEFAULT. */
+  const isDefault = (r: number, c: number) => {
+    const nv = newVals(r);
+    if (nv) return !(c in nv);
+    return !!pending && pending.r === r && pending.values[c] === DEFAULT_MARK;
+  };
+  const isDirty = (r: number, c: number) => {
+    const nv = newVals(r);
+    if (nv) return c in nv;
+    return !!pending && pending.r === r && c in pending.values && pending.values[c] !== rows[r][c];
+  };
+  /** Unsaved: an edited row, or a new row with anything typed in. */
+  const isUnsaved = (r: number) => {
+    const nv = newVals(r);
+    if (nv) return Object.keys(nv).length > 0;
+    return !!pending && pending.r === r && Object.keys(pending.values).some((c) => isDirty(r, +c));
+  };
   const menu = useContextMenu();
   const [picker, setPicker] = useState<{ r: number; c: number; anchor: DOMRect } | null>(null);
 
@@ -94,6 +137,7 @@ export function DataGrid(props: DataGridProps) {
   useEffect(() => {
     setWidths(initialWidths(columns, rows).map((w, c) => Math.max(w, typeWidth(props.columnTypes?.[c]))));
     setSel(null);
+    setBlock(null);
     setEditing(null);
     // Recompute only when the column set changes, not on every edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,6 +148,7 @@ export function DataGrid(props: DataGridProps) {
     setPicked(new Set());
     setAnchor(null);
     setSel(null);
+    setBlock(null);
   }, [resetKey]);
 
   // Drop selected indexes that no longer exist.
@@ -116,6 +161,7 @@ export function DataGrid(props: DataGridProps) {
     if (!focusCell || focusCell.r >= rows.length) return;
     const c = Math.min(focusCell.c, columns.length - 1);
     setSel({ r: focusCell.r, c });
+    setBlock(null);
     setPicked(new Set([focusCell.r]));
     setAnchor(focusCell.r);
     scrollRef.current?.focus();
@@ -185,8 +231,73 @@ export function DataGrid(props: DataGridProps) {
 
   const selectCell = (r: number, c: number, mods: { ctrl?: boolean; shift?: boolean } = {}) => {
     setSel({ r, c });
+    setBlock(null);
     pickRow(r, mods);
   };
+
+  /** Stretches the block from its start (or the selected cell) to (r, c), picking its rows. */
+  const extendBlock = (r: number, c: number) => {
+    const b = blockRef.current;
+    const r0 = b ? b.r0 : (sel?.r ?? r);
+    const c0 = b ? b.c0 : (sel?.c ?? c);
+    const nb = { r0, c0, r1: r, c1: c };
+    blockRef.current = nb;
+    setBlock(nb);
+    setPicked(new Set(range(r0, r)));
+  };
+  const inBlock = (r: number, c: number) =>
+    !!block &&
+    r >= Math.min(block.r0, block.r1) && r <= Math.max(block.r0, block.r1) &&
+    c >= Math.min(block.c0, block.c1) && c <= Math.max(block.c0, block.c1);
+  const blockSize = block ? (Math.abs(block.r1 - block.r0) + 1) * (Math.abs(block.c1 - block.c0) + 1) : 0;
+  /** The block's values as tab-separated lines. */
+  const blockTsv = () => {
+    if (!block) return "";
+    const rs = range(block.r0, block.r1);
+    const cs = range(block.c0, block.c1);
+    return rs.map((r) => cs.map((c) => val(r, c) ?? "").join("\t")).join("\n");
+  };
+
+  /** While a press is held: dragging over cells stretches the block; near an edge, scroll. */
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const p = press.current;
+      const el = scrollRef.current;
+      if (!p || !el || !(e.buttons & 1)) return;
+      const box = el.getBoundingClientRect();
+      if (e.clientY > box.bottom - 12) el.scrollTop += ROW_H;
+      else if (e.clientY < box.top + headH + 4) el.scrollTop -= ROW_H;
+      if (e.clientX > box.right - 12) el.scrollLeft += 30;
+      else if (e.clientX < box.left + 12) el.scrollLeft -= 30;
+      const x = Math.min(Math.max(e.clientX, box.left + 1), box.right - 2);
+      const y = Math.min(Math.max(e.clientY, box.top + headH + 1), box.bottom - 2);
+      const hit = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-cell]");
+      if (!hit || !el.contains(hit)) return;
+      const [r, c] = hit.dataset.cell!.split(":").map(Number);
+      if (!p.moved && r === p.r && c === p.c) return;
+      p.moved = true;
+      const b = blockRef.current;
+      if (!b || b.r1 !== r || b.c1 !== c) {
+        const nb = { r0: p.r, c0: p.c, r1: r, c1: c };
+        blockRef.current = nb;
+        setBlock(nb);
+        setPicked(new Set(range(p.r, r)));
+      }
+    };
+    const onUp = () => {
+      const p = press.current;
+      press.current = null;
+      if (!p || p.moved) return;
+      // A quick click edits (like Navicat); holding the button first only selects.
+      if (Date.now() - p.t < 350) clickEditRef.current(p.r, p.c);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [headH]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectAll = () => {
     setPicked(new Set(range(0, rows.length - 1)));
@@ -214,6 +325,14 @@ export function DataGrid(props: DataGridProps) {
     setEditing({ r, c, value: initial ?? current ?? "", mode: initial === undefined ? "caret" : "overwrite" });
   };
 
+  /** A click's edit: multi-line values stay selected (Enter opens them in the cell editor). */
+  const clickEditRef = useRef((_r: number, _c: number) => {});
+  clickEditRef.current = (r: number, c: number) => {
+    const v = val(r, c);
+    if (v !== null && v.includes("\n")) return;
+    startEdit(r, c);
+  };
+
   /** Ends inline editing, handing the value over when it changed. */
   const commit = async (value: string) => {
     if (!editing || !onCommitEdit || editDone.current) return;
@@ -225,7 +344,7 @@ export function DataGrid(props: DataGridProps) {
   };
 
   /** ↓ on the last row adds a new row (the wheel never does). */
-  const canAppend = (r: number) => !!props.onAppendRow && r === rows.length - 1 && props.newRowIndex == null;
+  const canAppend = (r: number) => !!props.onAppendRow && r === rows.length - 1;
 
   /** Commits the inline edit, then moves like the grid's own arrow keys. */
   const commitAndMove = (value: string, dr: number, dc: number) => {
@@ -261,10 +380,20 @@ export function DataGrid(props: DataGridProps) {
     const move = (nr: number, nc: number) => {
       nr = Math.max(0, Math.min(rows.length - 1, nr));
       nc = Math.max(0, Math.min(columns.length - 1, nc));
-      // Shift + vertical keys extend the row selection.
-      const vertical = nr !== r || e.key.startsWith("Page") || e.key === "ArrowUp" || e.key === "ArrowDown";
-      selectCell(nr, nc, { shift: e.shiftKey && vertical && e.key !== "Tab" });
-      if (!(e.shiftKey && vertical)) setAnchor(nr);
+      if (e.shiftKey && e.key !== "Tab") {
+        // Shift + arrows stretch the block of cells; the selected cell stays where it started.
+        const b = blockRef.current;
+        const er = b ? b.r1 : r;
+        const ec = b ? b.c1 : c;
+        const tr = Math.max(0, Math.min(rows.length - 1, er + (nr - r)));
+        const tc = Math.max(0, Math.min(columns.length - 1, ec + (nc - c)));
+        extendBlock(tr, tc);
+        scrollIntoView(tr, tc);
+        e.preventDefault();
+        return;
+      }
+      selectCell(nr, nc);
+      setAnchor(nr);
       scrollIntoView(nr, nc);
       e.preventDefault();
     };
@@ -298,7 +427,7 @@ export function DataGrid(props: DataGridProps) {
         e.preventDefault();
         return pickRow(r, { ctrl: true });
       case "Escape":
-        if ((pending || props.newRowIndex != null) && props.onCancelPending) return props.onCancelPending();
+        if ((pending || newRows.length) && props.onCancelPending) return props.onCancelPending();
         return pickRow(r, {});
       case "Backspace":
         e.preventDefault();
@@ -307,9 +436,17 @@ export function DataGrid(props: DataGridProps) {
         if (onDeleteRows && (e.shiftKey || mod)) onDeleteRows(pickedList.length ? pickedList : [r]);
         return;
     }
+    if (mod && e.key.toLowerCase() === "v" && props.onPaste && onCommitEdit) {
+      // A real Ctrl+V is left to the browser, whose paste event (below) carries the text.
+      // The Edit menu's Paste sends a synthetic one, so read the clipboard for it.
+      if (e.nativeEvent.isTrusted) return;
+      e.preventDefault();
+      navigator.clipboard.readText().then((t) => t && props.onPaste!(r, c, t)).catch(() => {});
+      return;
+    }
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
-      copy(picked.size > 1 ? asTsv(pickedList) : (val(r, c) ?? ""));
+      copy(blockSize > 1 ? blockTsv() : picked.size > 1 ? asTsv(pickedList) : (val(r, c) ?? ""));
       return;
     }
     // Typing starts editing and replaces the value, like a spreadsheet.
@@ -413,7 +550,11 @@ export function DataGrid(props: DataGridProps) {
   const cellMenu = (e: React.MouseEvent, r: number, c: number) => {
     // Right-clicking inside the selection keeps it; outside, it selects that row.
     const target = picked.has(r) ? pickedList : [r];
-    setSel({ r, c });
+    const keepBlock = blockSize > 1 && inBlock(r, c);
+    if (!keepBlock) {
+      setSel({ r, c });
+      setBlock(null);
+    }
     if (!picked.has(r)) pickRow(r, {});
     const n = target.length;
     const what = n > 1 ? `${n} rows` : "row";
@@ -421,8 +562,9 @@ export function DataGrid(props: DataGridProps) {
     const items: MenuItem[] = [
       ...extra,
       ...(extra.length ? [{ separator: true }] : []),
-      { label: "Copy value", shortcut: n > 1 ? undefined : "Ctrl+C", onClick: () => copy(val(r, c) ?? "") },
-      { label: `Copy ${what} (tab separated)`, shortcut: n > 1 ? "Ctrl+C" : undefined, onClick: () => copy(asTsv(target)) },
+      ...(keepBlock ? [{ label: `Copy selected cells (${blockSize})`, shortcut: "Ctrl+C", onClick: () => copy(blockTsv()) }] : []),
+      { label: "Copy value", shortcut: n > 1 || keepBlock ? undefined : "Ctrl+C", onClick: () => copy(val(r, c) ?? "") },
+      { label: `Copy ${what} (tab separated)`, shortcut: n > 1 && !keepBlock ? "Ctrl+C" : undefined, onClick: () => copy(asTsv(target)) },
       { label: `Copy ${what} as CSV`, onClick: () => copy(toCsv(columns, target.map((i) => rows[i]))) },
       { label: "Copy column name", onClick: () => copy(columns[c]) },
       { separator: true },
@@ -434,7 +576,15 @@ export function DataGrid(props: DataGridProps) {
         { label: "Edit cell", shortcut: "Enter", onClick: () => startEdit(r, c) },
         { label: "Set to NULL", onClick: () => onCommitEdit(r, c, null) },
         { label: "Set to empty string", onClick: () => onCommitEdit(r, c, "") },
+        ...(props.canSetDefault?.(r) ?? true ? [{ label: "Set to DEFAULT", onClick: () => onCommitEdit(r, c, DEFAULT_MARK) }] : []),
       );
+      if (props.onPaste) {
+        items.push({
+          label: "Paste",
+          shortcut: "Ctrl+V",
+          onClick: () => navigator.clipboard.readText().then((t) => t && props.onPaste!(r, c, t)).catch(() => {}),
+        });
+      }
     }
     if (onDeleteRows) {
       items.push({ separator: true }, { label: `Delete ${what}`, danger: true, shortcut: "Shift+Del", onClick: () => onDeleteRows(target) });
@@ -467,11 +617,11 @@ export function DataGrid(props: DataGridProps) {
     visibleRows.push(
       <div
         key={r}
-        className={"grid-row" + (rowSelected ? " selected" : "") + (r % 2 ? " odd" : "") + (r === props.newRowIndex ? " new-row" : "")}
+        className={"grid-row" + (rowSelected ? " selected" : "") + (r % 2 ? " odd" : "") + (isNew(r) ? " new-row" : "") + (isUnsaved(r) ? " unsaved" : "")}
         style={{ top: headH + r * ROW_H, width: totalW }}
       >
         <div
-          className={"grid-rownum" + (rowSelected ? " picked" : "") + (pending?.r === r && Object.keys(pending.values).some((c) => isDirty(r, +c)) ? " pending" : "")}
+          className={"grid-rownum" + (rowSelected ? " picked" : "") + (isUnsaved(r) ? " pending" : "")}
           style={{ width: ROWNUM_W }}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
@@ -483,7 +633,7 @@ export function DataGrid(props: DataGridProps) {
           }}
         >
           <input type="checkbox" className="row-check" checked={rowSelected} readOnly tabIndex={-1} />
-          <span>{r === props.newRowIndex ? "new" : rowNumberOffset + r + 1}</span>
+          <span>{isNew(r) ? "new" : rowNumberOffset + r + 1}</span>
         </div>
         {row.map((_, c) => {
           const v = val(r, c);
@@ -492,12 +642,25 @@ export function DataGrid(props: DataGridProps) {
           return (
             <div
               key={c}
-              className={"grid-cell" + (isSel ? " active" : "") + (v === null ? " null" : "") + (isDirty(r, c) ? " dirty" : "")}
+              className={
+                "grid-cell" +
+                (isSel ? " active" : "") +
+                (blockSize > 1 && inBlock(r, c) ? " in-block" : "") +
+                (v === null ? " null" : "") +
+                (isDirty(r, c) ? " dirty" : "")
+              }
               style={{ left: offsets[c], width: widths[c] }}
               onMouseDown={(e) => {
-                if (e.button !== 0) return;
-                if (e.shiftKey) e.preventDefault(); // no text selection on Shift-click
-                selectCell(r, c, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
+                if (e.button !== 0 || isEditing) return;
+                e.preventDefault(); // the grid draws its own selection, not the browser's text highlight
+                scrollRef.current?.focus();
+                if (e.shiftKey) {
+                  extendBlock(r, c);
+                  return;
+                }
+                selectCell(r, c, { ctrl: e.ctrlKey || e.metaKey });
+                // A plain press becomes an edit (quick click) or a block of cells (drag).
+                press.current = e.ctrlKey || e.metaKey || e.detail > 1 ? null : { r, c, t: Date.now(), moved: false };
               }}
               data-cell={`${r}:${c}`}
               onDoubleClick={() => startEdit(r, c)}
@@ -526,7 +689,7 @@ export function DataGrid(props: DataGridProps) {
                   …
                 </button>
               )}
-              {isEditing ? null : r === props.newRowIndex && !(pending?.r === r && c in pending.values) ? (
+              {isEditing ? null : isDefault(r, c) ? (
                 <span className="default-val">(Default)</span>
               ) : v === null ? (
                 "NULL"
@@ -546,6 +709,12 @@ export function DataGrid(props: DataGridProps) {
       ref={scrollRef}
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onPaste={(e) => {
+        if (editing || !sel || !props.onPaste || !onCommitEdit) return;
+        const t = e.clipboardData.getData("text/plain");
+        e.preventDefault();
+        if (t) props.onPaste(sel.r, sel.c, t);
+      }}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >
       <div style={{ height: headH + rows.length * ROW_H, width: totalW, position: "relative" }}>

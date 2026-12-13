@@ -120,6 +120,45 @@ ORDER BY 2`;
   }
 }
 
+/** Returns rows of (schema, name, FUNCTION|PROCEDURE[, oid, args]); null where the database has none (SQLite). */
+export function listRoutinesSql(d: Driver, db: string): string | null {
+  switch (d) {
+    case "mysql":
+    case "mariadb":
+      return `SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ${mylit(db)} ORDER BY ROUTINE_NAME`;
+    case "postgres":
+      return `SELECT n.nspname, p.proname, CASE p.prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, p.oid::text, pg_get_function_identity_arguments(p.oid)
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE p.prokind IN ('f', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+  AND NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.objid = p.oid AND dep.deptype = 'e')
+ORDER BY 1, 2`;
+    case "mssql":
+      return "SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE FROM INFORMATION_SCHEMA.ROUTINES ORDER BY ROUTINE_SCHEMA, ROUTINE_NAME";
+    case "oracle":
+      return `SELECT owner, object_name, object_type FROM all_objects WHERE owner = ${lit(db)} AND object_type IN ('FUNCTION', 'PROCEDURE') ORDER BY object_name`;
+    case "sqlite":
+      return null;
+  }
+}
+
+/** A query whose result holds the routine's definition (see routineDefinition in api.ts). */
+export function routineDdlSql(d: Driver, db: string, r: { schema: string | null; name: string; type: "function" | "procedure"; id?: string }): string | null {
+  const kind = r.type === "procedure" ? "PROCEDURE" : "FUNCTION";
+  switch (d) {
+    case "mysql":
+    case "mariadb":
+      return `SHOW CREATE ${kind} ${qualifiedName(d, db, r.schema, r.name)}`;
+    case "postgres":
+      return r.id ? `SELECT pg_get_functiondef(${Number(r.id)}::oid)` : null;
+    case "mssql":
+      return `SELECT OBJECT_DEFINITION(OBJECT_ID(${quoteLiteral(d, qualifiedName(d, db, r.schema, r.name))}))`;
+    case "oracle":
+      return `SELECT DBMS_METADATA.GET_DDL(${lit(kind)}, ${lit(r.name)}, ${lit(db)}) FROM dual`;
+    case "sqlite":
+      return null;
+  }
+}
+
 /** Returns rows of (Name, Type, Nullable, Default, Key). */
 export function columnsSql(d: Driver, db: string, schema: string | null, table: string): string {
   switch (d) {

@@ -213,6 +213,11 @@ input[type="checkbox"] { height: auto; }
 }
 .grid-cell.null { color: var(--null); font-style: italic; }
 .grid-cell.active { box-shadow: inset 0 0 0 2px var(--cell-active); }
+.grid-cell { user-select: none; }
+.grid-cell .cell-editor { user-select: text; }
+/* A block of cells (drag / Shift): light blue, the selected cell a little darker, like Navicat. */
+.grid-cell.in-block { background: color-mix(in srgb, var(--accent) 18%, var(--panel)) !important; }
+.grid-cell.in-block.active { background: color-mix(in srgb, var(--accent) 32%, var(--panel)) !important; }
 .cell-editor { width: calc(100% + 16px); height: 100%; margin: 0 -8px; border-radius: 0; border: 2px solid var(--accent); padding: 0 6px; font-style: normal; color: var(--text); }
 .grid-empty { position: absolute; top: 60px; left: 0; right: 0; text-align: center; color: var(--muted); }
 
@@ -429,6 +434,12 @@ input.full { width: 100%; }
 .grid-row.new-row .grid-cell { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 .grid-row.new-row .grid-rownum span { font-size: 10px; font-weight: 700; color: var(--accent); }
 .default-val { color: var(--muted); font-style: italic; }
+/* Unsaved rows (edited, or new with values), like Navicat's pink. */
+.grid-row.unsaved .grid-cell { background: #fbdcec; }
+.grid-row.unsaved .grid-cell.dirty { background: #f6bcd9 !important; font-style: normal; }
+.grid-row.unsaved .grid-rownum { box-shadow: inset 3px 0 0 #e0479e; }
+:root[data-theme="dark"] .grid-row.unsaved .grid-cell { background: #4a2338; }
+:root[data-theme="dark"] .grid-row.unsaved .grid-cell.dirty { background: #66294a !important; }
 
 /* ---------- date picker ---------- */
 .cell-pick {
@@ -518,6 +529,14 @@ input.full { width: 100%; }
 /* ---------- database logos ---------- */
 .driver-icon { display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; flex: none; }
 .driver-icon svg { display: block; }
+.driver-icon.off { background: #9aa0a6; }
+:root[data-theme="dark"] .driver-icon.off { background: #5f6368; }
+.node-icon { display: inline-flex; flex: none; color: #9aa0a6; }
+.node-icon.open { color: #2fa84f; }
+:root[data-theme="dark"] .node-icon { color: #6b7075; }
+:root[data-theme="dark"] .node-icon.open { color: #3cc263; }
+.node-icon svg { display: block; }
+.tree-twisty.clickable:hover { color: var(--text); }
 
 /* ---------- update check (About) ---------- */
 .update-box { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 6px 0 2px; min-height: 32px; text-align: center; }

@@ -17,6 +17,7 @@ export type CommandId =
   | "discardRow"
   | "setNull"
   | "setEmpty"
+  | "setDefault"
   | "generateUuid"
   | "pickDate"
   | "filterSort"

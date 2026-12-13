@@ -21,12 +21,40 @@ const PATHS: Record<Driver, string> = {
 /** Crops for logos that don't fill the 24×24 box. */
 const VIEW: Partial<Record<Driver, string>> = { mysql: "13.3 3.3 10.7 10.5" };
 
-export function DriverIcon({ driver, size = 18, title }: { driver: Driver; size?: number; title?: string }) {
+/** `off`: drawn gray, for a connection that isn't connected. */
+export function DriverIcon({ driver, size = 18, title, off }: { driver: Driver; size?: number; title?: string; off?: boolean }) {
   const info = driverInfo(driver);
   return (
-    <span className="driver-icon" style={{ background: info.color, width: size, height: size }} title={title ?? info.label}>
+    <span
+      className={"driver-icon" + (off ? " off" : "")}
+      style={{ background: off ? undefined : info.color, width: size, height: size }}
+      title={title ?? (off ? info.label + " (not connected)" : info.label)}
+    >
       <svg viewBox={VIEW[driver] ?? "0 0 24 24"} width={Math.round(size * 0.78)} height={Math.round(size * 0.78)} aria-hidden="true">
         <path d={PATHS[driver]} fill="#fff" fillRule="evenodd" />
+      </svg>
+    </span>
+  );
+}
+
+/** A database or schema in the tree: green once opened, gray before. */
+export function NodeIcon({ kind, open }: { kind: "database" | "schema"; open: boolean }) {
+  return (
+    <span className={"node-icon" + (open ? " open" : "")} title={open ? "Opened" : "Not opened (double-click to open)"}>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        {kind === "database" ? (
+          <>
+            <path d="M2.5 3.5v9c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5v-9Z" fill="currentColor" />
+            <ellipse cx="8" cy="3.5" rx="5.5" ry="2.3" fill="currentColor" />
+            <ellipse cx="8" cy="3.5" rx="4.3" ry="1.4" fill="#fff" fillOpacity=".45" />
+            <path d="M2.5 7.3c0 1.3 2.5 2.4 5.5 2.4s5.5-1.1 5.5-2.4M2.5 10.6c0 1.3 2.5 2.4 5.5 2.4s5.5-1.1 5.5-2.4" fill="none" stroke="#fff" strokeOpacity=".5" strokeWidth=".9" />
+          </>
+        ) : (
+          <>
+            <path d="M8 1.5 14.5 5 8 8.5 1.5 5Z" fill="currentColor" />
+            <path d="M1.5 8 8 11.5 14.5 8M1.5 11 8 14.5 14.5 11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          </>
+        )}
       </svg>
     </span>
   );

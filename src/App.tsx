@@ -247,6 +247,7 @@ export default function App() {
           { separator: true },
           { label: "Set to NULL", run: cmd.setNull },
           { label: "Set to Empty String", run: cmd.setEmpty },
+          { label: "Set to DEFAULT", run: cmd.setDefault },
           { label: "Generate Random UUID", run: cmd.generateUuid },
           { label: "Pick Date / Time…", shortcut: "F4", run: cmd.pickDate },
         ];

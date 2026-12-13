@@ -5,7 +5,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, QueryResult } from "../types";
 import { errorText, queryOne } from "../api";
 import * as D from "../dialect";
-import { DataGrid } from "./DataGrid";
+import { DataGrid, DEFAULT_MARK } from "./DataGrid";
 import { CellEditor } from "./CellEditor";
 import { useCommands } from "../commands";
 import { PAGE_SIZES, getSettings, useSettings } from "../settings";
@@ -33,6 +33,15 @@ interface ColumnInfo {
   nullable: string;
   default: string | null;
   key: string;
+  /** Filled in by the database (AUTO_INCREMENT, identity, serial, SQLite's INTEGER PRIMARY KEY). */
+  auto: boolean;
+}
+
+/** Tab-separated clipboard text (as Copy rows gives) to rows of cells. */
+function parseTsv(text: string): string[][] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines.map((l) => l.split("\t"));
 }
 
 export function TableTab({ conn, database, schema, table, objectType, onOpenQuery, onDesign, onDirty, active = true }: Props) {
@@ -65,8 +74,12 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const [pend, setPend] = useState<{ r: number; values: Record<number, string | null> } | null>(null);
   const [focusCell, setFocusCell] = useState<{ r: number; c: number; n: number } | null>(null);
   const [editorFocus, setEditorFocus] = useState(0);
-  /** An unsaved row below the data (↓ on the last row), inserted when left with values typed in. */
-  const [newRow, setNewRow] = useState(false);
+  /**
+   * Unsaved rows below the data (↓ on the last row, or pasted), each the values typed into it.
+   * They're inserted together when you leave them for a stored row, or save.
+   */
+  const [newRows, setNewRows] = useState<Record<number, string | null>[]>([]);
+  const newRow = newRows.length > 0;
   const [cellEditorOpen, setCellEditorOpen] = useState(() => localStorage.getItem("everysql.cellEditorOpen") === "1");
   const toggleCellEditor = () =>
     setCellEditorOpen((v) => {
@@ -77,14 +90,23 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const columns: ColumnInfo[] = useMemo(() => {
     if (!structure) return [];
     const idx = (n: string) => structure.columns.indexOf(n);
-    const [iN, iT, iNu, iD, iK] = ["Name", "Type", "Nullable", "Default", "Key"].map(idx);
-    return structure.rows.map((r) => ({
-      name: r[iN] ?? "",
-      type: r[iT] ?? "",
-      nullable: r[iNu] ?? "",
-      default: iD >= 0 ? r[iD] : null,
-      key: (iK >= 0 ? r[iK] : "") ?? "",
-    }));
+    const [iN, iT, iNu, iD, iK, iE] = ["Name", "Type", "Nullable", "Default", "Key", "Extra"].map(idx);
+    const pkCount = structure.rows.filter((r) => iK >= 0 && r[iK] === "PRI").length;
+    return structure.rows.map((r) => {
+      const type = r[iT] ?? "";
+      const key = (iK >= 0 ? r[iK] : "") ?? "";
+      const extra = (iE >= 0 ? r[iE] : "") ?? "";
+      return {
+        name: r[iN] ?? "",
+        type,
+        nullable: r[iNu] ?? "",
+        default: iD >= 0 ? r[iD] : null,
+        key,
+        auto:
+          /auto_increment|identity|serial/i.test(extra) ||
+          (d === "sqlite" && key === "PRI" && pkCount === 1 && type.toUpperCase() === "INTEGER"),
+      };
+    });
   }, [structure]);
 
   const pkColumns = columns.filter((c) => c.key === "PRI").map((c) => c.name);
@@ -166,36 +188,86 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   dataRef.current = data;
   const pendRef = useRef(pend);
   pendRef.current = pend;
-  const newRowRef = useRef(newRow);
-  newRowRef.current = newRow;
+  const newRowsRef = useRef(newRows);
+  newRowsRef.current = newRows;
   const activeRef = useRef(activeCell);
   activeRef.current = activeCell;
+  /** Index of the first new row, or null. */
   const newIndex = data && newRow ? data.rows.length : null;
-  const isNewRow = (r: number) => newRowRef.current && r === (dataRef.current?.rows.length ?? -1);
+  const isNewRow = (r: number) => newRowsRef.current.length > 0 && r >= (dataRef.current?.rows.length ?? Infinity);
   const posting = useRef<Promise<boolean> | null>(null);
+  const setNew = (list: Record<number, string | null>[]) => {
+    newRowsRef.current = list;
+    setNewRows(list);
+  };
 
-  /** Only the values that really differ from what's stored. */
+  /** Only the values that really differ from what's stored (stored rows only). */
   const changesOf = (p: typeof pend) => {
-    if (p && isNewRow(p.r)) return Object.entries(p.values).map(([c, v]) => [+c, v] as const);
     const row = p && dataRef.current?.rows[p.r];
     return row ? Object.entries(p.values).filter(([c, v]) => v !== row[+c]).map(([c, v]) => [+c, v] as const) : [];
   };
-  const rowDirty = changesOf(pend).length > 0;
+  const rowDirty = changesOf(pend).length > 0 || newRows.some((v) => Object.keys(v).length > 0);
 
   useEffect(() => {
     onDirty?.(rowDirty);
   }, [rowDirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Puts an edit in the row buffer (any other row's edits are saved first). */
-  const editCell = async (r: number, c: number, value: string | null) => {
+  /** Sets values in a new row; DEFAULT_MARK takes the column back to "(Default)". */
+  const editNew = (r: number, values: Record<number, string | null>) => {
+    const i = r - (dataRef.current?.rows.length ?? 0);
+    const list = newRowsRef.current.slice();
+    const row = { ...list[i] };
+    for (const [c, v] of Object.entries(values)) {
+      if (v === DEFAULT_MARK) delete row[+c];
+      else row[+c] = v;
+    }
+    list[i] = row;
+    setNew(list);
+  };
+
+  /** Puts edits of one row in the row buffer (any other row's edits are saved first). */
+  const editRow = async (r: number, values: Record<number, string | null>) => {
     if (!dataRef.current) return false;
+    if (isNewRow(r)) {
+      editNew(r, values);
+      return true;
+    }
     const p = pendRef.current;
-    if (p && p.r !== r && !(await postPending())) return false;
-    setPend((cur) => ({ r, values: { ...(cur && cur.r === r ? cur.values : {}), [c]: value } }));
+    if (((p && p.r !== r) || newRowsRef.current.length) && !(await postPending())) return false;
+    setPend((cur) => ({ r, values: { ...(cur && cur.r === r ? cur.values : {}), ...values } }));
+    return true;
+  };
+  const editCell = (r: number, c: number, value: string | null) => editRow(r, { [c]: value });
+
+  /** Inserts the new rows that have values, one INSERT each; untouched ones just disappear. */
+  const postNewRows = async (): Promise<boolean> => {
+    const cur = dataRef.current!;
+    const todo = newRowsRef.current.filter((v) => Object.keys(v).length > 0);
+    let done = 0;
+    for (const values of todo) {
+      const sql = D.insertSql(d, qualified, Object.entries(values).map(([c, v]) => ({ column: cur.columns[+c], value: v })));
+      if (!(await runChange(sql))) {
+        // Keep the failed row and the ones after it, so they can be fixed and saved again.
+        setNew(todo.slice(done));
+        if (done) setTotal((t) => (t === null ? t : t + done));
+        if (done) setStatus(`${done} of ${todo.length} rows inserted; the next one failed`);
+        return false;
+      }
+      done++;
+    }
+    setNew([]);
+    if (!done) return true;
+    setError(null);
+    setTotal((t) => (t === null ? t : t + done));
+    // Reload to show generated ids and defaults, then go back to where the user moved.
+    const at = activeRef.current;
+    await loadData();
+    if (at) setFocusCell({ r: Math.min(at.r, (dataRef.current?.rows.length ?? 1) - 1), c: at.c, n: Date.now() });
+    setStatus(done === 1 ? "Row inserted" : `${done} rows inserted`);
     return true;
   };
 
-  /** Saves the pending row as one UPDATE. Resolves false (and keeps the edits) if it fails. */
+  /** Saves the edited row as one UPDATE, and any new rows. Resolves false (keeping the edits) if it fails. */
   const postPending = (): Promise<boolean> => {
     if (posting.current) return posting.current;
     const p = pendRef.current;
@@ -203,43 +275,33 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     const changes = changesOf(p);
     if (!cur) return Promise.resolve(true);
     if (!p || !changes.length) {
-      // An untouched new row just disappears.
-      if (newRowRef.current) setNewRow(false);
       if (p) setPend(null);
-      return Promise.resolve(true);
-    }
-    if (isNewRow(p.r)) {
-      const sql = D.insertSql(d, qualified, changes.map(([c, v]) => ({ column: cur.columns[c], value: v })));
-      posting.current = runChange(sql).then(async (ok) => {
-        posting.current = null;
-        if (!ok) return false;
-        setError(null);
-        setPend(null);
-        setNewRow(false);
-        setTotal((t) => (t === null ? t : t + 1));
-        // Reload to show generated ids and defaults, then go back to where the user moved.
-        const at = activeRef.current;
-        await loadData();
-        if (at) setFocusCell({ r: at.r, c: at.c, n: Date.now() });
-        setStatus("Row inserted");
-        return true;
-      });
+      if (!newRowsRef.current.length) return Promise.resolve(true);
+      posting.current = postNewRows().finally(() => (posting.current = null));
       return posting.current;
     }
     const row = cur.rows[p.r];
-    const sets = changes.map(([c, v]) => `${D.quoteIdent(d, cur.columns[c])} = ${D.quoteLiteral(d, v)}`).join(", ");
+    const sets = changes
+      .map(([c, v]) => `${D.quoteIdent(d, cur.columns[c])} = ${v === DEFAULT_MARK ? "DEFAULT" : D.quoteLiteral(d, v)}`)
+      .join(", ");
     const sql = `UPDATE ${qualified} SET ${sets} WHERE ${D.whereKey(d, keyOf(row))}`;
-    posting.current = runChange(sql).then((ok) => {
+    posting.current = runChange(sql).then(async (ok) => {
       posting.current = null;
-      if (ok) {
-        setError(null);
+      if (!ok) return false;
+      setError(null);
+      setPend((x) => (x === p ? null : x));
+      if (changes.some(([, v]) => v === DEFAULT_MARK)) {
+        // Only the database knows what DEFAULT became.
+        const at = activeRef.current;
+        await loadData();
+        if (at) setFocusCell({ r: at.r, c: at.c, n: Date.now() });
+      } else {
         const latest = dataRef.current!;
         const rows = latest.rows.slice();
         rows[p.r] = rows[p.r].map((v, i) => (i in p.values ? p.values[i] : v));
         setData({ ...latest, rows });
-        setPend((x) => (x === p ? null : x));
       }
-      return ok;
+      return postPending();
     });
     return posting.current;
   };
@@ -247,19 +309,67 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   const cancelPending = () => {
     const p = pendRef.current;
     setPend(null);
-    if (newRowRef.current) {
-      setNewRow(false);
+    if (newRowsRef.current.length) {
+      setNew([]);
       const last = (dataRef.current?.rows.length ?? 1) - 1;
       if (last >= 0) setFocusCell({ r: last, c: activeRef.current?.c ?? 0, n: Date.now() });
-      setStatus("New row discarded");
+      setStatus("New rows discarded");
     } else if (p) setStatus("Edits discarded");
   };
 
-  /** ↓ on the last row: save that row first, then add an empty one below and go to it. */
+  /** ↓ on the last row: save an edited stored row first, then add an empty row below and go to it. */
   const appendRow = async (c: number) => {
-    if (!dataRef.current || !(await postPending())) return;
-    setNewRow(true);
-    setFocusCell({ r: dataRef.current.rows.length, c, n: Date.now() });
+    if (!dataRef.current) return;
+    if (!newRowsRef.current.length && !(await postPending())) return;
+    const list = newRowsRef.current;
+    // ↓ on an untouched new row stays there instead of piling up empty rows.
+    if (list.length && !Object.keys(list[list.length - 1]).length) return;
+    setNew([...list, {}]);
+    setFocusCell({ r: dataRef.current.rows.length + list.length, c, n: Date.now() });
+  };
+
+  /**
+   * Ctrl+V: tab-separated rows (as Copy rows gives). On a new row they fill it and add more
+   * new rows below; on a stored row, one row of values goes into that row's edits.
+   * Auto-increment columns of whole copied rows are skipped; empty cells in new rows stay "(Default)".
+   */
+  const pasteRows = async (r: number, c: number, text: string) => {
+    const cur = dataRef.current;
+    if (!cur) return;
+    const lines = parseTsv(text);
+    const ncol = cur.columns.length;
+    const whole = lines.every((l) => l.length === ncol);
+    const start = whole ? 0 : c;
+    const toValues = (cells: string[], forNew: boolean) => {
+      const values: Record<number, string | null> = {};
+      cells.forEach((v, i) => {
+        const col = start + i;
+        if (col >= ncol) return;
+        // A copied row's generated id would clash with the row it came from.
+        if (whole && columns.find((x) => x.name === cur.columns[col])?.auto) return;
+        if (forNew && v === "") return;
+        values[col] = v;
+      });
+      return values;
+    };
+    if (!isNewRow(r)) {
+      if (lines.length > 1) {
+        setStatus("To paste several rows, go below the last row (↓) and paste there.");
+        return;
+      }
+      await editRow(r, toValues(lines[0], false));
+      return;
+    }
+    const i = r - cur.rows.length;
+    const list = newRowsRef.current.slice();
+    lines.forEach((cells, k) => {
+      const at = i + k;
+      const vals = toValues(cells, true);
+      list[at] = { ...(at < list.length ? list[at] : {}), ...vals };
+    });
+    setNew(list);
+    setFocusCell({ r: cur.rows.length + i + lines.length - 1, c, n: Date.now() });
+    setStatus(lines.length === 1 ? "Pasted 1 row (not saved yet)" : `Pasted ${lines.length} rows (not saved yet)`);
   };
 
   /** Runs `fn` once the pending row is saved (refresh, paging, filtering...). */
@@ -271,8 +381,20 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
   useEffect(() => {
     const p = pendRef.current;
     if (!activeCell) return;
-    if (newRowRef.current && activeCell.r !== dataRef.current?.rows.length && !(p && isNewRow(p.r))) {
-      setNewRow(false); // left an untouched new row
+    const n = dataRef.current?.rows.length ?? 0;
+    const list = newRowsRef.current;
+    if (list.length) {
+      if (activeCell.r < n) {
+        // Left the new rows for a stored row: insert them.
+        postPending().then((ok) => {
+          if (!ok) setFocusCell({ r: n, c: activeCell.c, n: Date.now() });
+        });
+      } else {
+        // Moving up through the new rows drops untouched ones left behind at the bottom.
+        let end = list.length;
+        while (end > activeCell.r - n + 1 && !Object.keys(list[end - 1]).length) end--;
+        if (end < list.length) setNew(list.slice(0, end));
+      }
       return;
     }
     if (!p || activeCell.r === p.r) return;
@@ -283,9 +405,10 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
 
   const deleteRows = async (list: number[]) => {
     if (!data || !list.length) return;
-    if (newRow && list.includes(data.rows.length)) {
-      cancelPending();
-      list = list.filter((r) => r < data.rows.length);
+    if (newRow && list.some((r) => r >= data.rows.length)) {
+      const n = data.rows.length;
+      setNew(newRows.filter((_, i) => !list.includes(n + i)));
+      list = list.filter((r) => r < n);
       if (!list.length) return;
     }
     if (pend && list.includes(pend.r)) setPend(null);
@@ -367,7 +490,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
         ? {
             filterSort: () => setShowFs((v) => !v),
             cellEditor: toggleCellEditor,
-            ...(objectType === "table" && columns.length && !newRow
+            ...(objectType === "table" && columns.length
               ? { addRow: () => (editable ? appendRow(activeCell?.c ?? 0) : setInserting(true)) }
               : {}),
             ...(editable && selectedRows.length ? { deleteRows: () => deleteRows(selectedRows) } : {}),
@@ -378,6 +501,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
         ? {
             setNull: () => setCell(null),
             setEmpty: () => setCell(""),
+            ...(d !== "sqlite" || isNewRow(cell.r) ? { setDefault: () => setCell(DEFAULT_MARK) } : {}),
             ...(uuidFit(typeAt(cell.c)) === "ok" ? { generateUuid: () => setCell(randomUuid()) } : {}),
             ...(kind ? { pickDate: () => gridKey("F4") } : {}),
           }
@@ -412,7 +536,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
             <button className="btn" onClick={afterPost(loadData)} title="Refresh">⟳ Refresh</button>
             {objectType === "table" && (
               <>
-                <button className="btn" onClick={() => (editable && data ? appendRow(activeCell?.c ?? 0) : setInserting(true))} disabled={!columns.length || newRow} title={editable ? "Add a row at the bottom (or press ↓ on the last row)" : "Add a row"}>＋ Add row</button>
+                <button className="btn" onClick={() => (editable && data ? appendRow(activeCell?.c ?? 0) : setInserting(true))} disabled={!columns.length} title={editable ? "Add a row at the bottom (or press ↓ on the last row)" : "Add a row"}>＋ Add row</button>
                 <button
                   className="btn"
                   onClick={() => deleteRows(selectedRows)}
@@ -446,10 +570,12 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
             ) : data ? (
               <DataGrid
                 columns={data.columns}
-                rows={newRow ? [...data.rows, data.columns.map(() => null)] : data.rows}
+                rows={newRow ? [...data.rows, ...newRows.map((v) => data.columns.map((_, c) => (c in v ? v[c] : null)))] : data.rows}
                 rowNumberOffset={from}
                 onCommitEdit={editable ? editCell : undefined}
-                newRowIndex={newIndex}
+                newRows={newRows}
+                canSetDefault={(r) => d !== "sqlite" || r >= data.rows.length}
+                onPaste={editable ? pasteRows : undefined}
                 columnTypes={!settings.showColumnTypes ? undefined : data.columns.map((name) => columns.find((x) => x.name === name)?.type ?? null)}
                 columnKinds={data.columns.map((name) => dateKindOf(columns.find((x) => x.name === name)?.type, d === "oracle"))}
                 onAppendRow={editable ? appendRow : undefined}
@@ -478,7 +604,7 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
                           { separator: true },
                         ]
                       : []),
-                    ...(r === newIndex
+                    ...(newIndex !== null && r >= newIndex
                       ? []
                       : [
                           { label: "Filter: equals this value", onClick: () => filterBy(r, c, "=") },
@@ -502,16 +628,18 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
             onDiscard={cancelPending}
             onChange={editable && activeCell ? (v) => editCell(activeCell.r, activeCell.c, v) : undefined}
             cell={
-              data && activeCell && (data.rows[activeCell.r] || activeCell.r === newIndex) && activeCell.c < data.columns.length
+              data && activeCell && (data.rows[activeCell.r] || newRows[activeCell.r - data.rows.length]) && activeCell.c < data.columns.length
                 ? (() => {
-                    const stored = activeCell.r === newIndex ? null : data.rows[activeCell.r][activeCell.c];
-                    const edited = pend && pend.r === activeCell.r && activeCell.c in pend.values;
-                    const value = edited ? pend!.values[activeCell.c] : stored;
+                    const nv = newRows[activeCell.r - data.rows.length];
+                    const stored = nv ? null : data.rows[activeCell.r][activeCell.c];
+                    const edited = nv ? activeCell.c in nv : !!pend && pend.r === activeCell.r && activeCell.c in pend.values;
+                    const raw = nv ? (nv[activeCell.c] ?? null) : edited ? pend!.values[activeCell.c] : stored;
+                    const value = raw === DEFAULT_MARK ? null : raw;
                     return {
                       column: data.columns[activeCell.c],
-                      label: activeCell.r === newIndex ? "new row" : `row ${(from + activeCell.r + 1).toLocaleString()}`,
+                      label: nv ? "new row" : `row ${(from + activeCell.r + 1).toLocaleString()}`,
                       value,
-                      dirty: !!edited && value !== stored,
+                      dirty: !!edited && raw !== stored,
                     };
                   })()
                 : null

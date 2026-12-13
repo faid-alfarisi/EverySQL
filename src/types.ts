@@ -66,6 +66,17 @@ export interface DbObject {
   type: "table" | "view";
 }
 
+/** A stored function or procedure. */
+export interface DbRoutine {
+  schema: string | null;
+  name: string;
+  type: "function" | "procedure";
+  /** PostgreSQL: the function's oid, which tells overloads apart. */
+  id?: string;
+  /** PostgreSQL: the argument list, shown after the name. */
+  args?: string;
+}
+
 export type Tab =
   | {
       id: string;

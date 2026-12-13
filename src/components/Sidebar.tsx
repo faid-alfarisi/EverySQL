@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionConfig, DbObject, Driver } from "../types";
-import { DriverIcon } from "./DriverIcon";
-import { api, errorText, listDatabases, listObjects, queryOne } from "../api";
+import type { ConnectionConfig, DbObject, DbRoutine, Driver } from "../types";
+import { DriverIcon, NodeIcon } from "./DriverIcon";
+import { api, errorText, listDatabases, listObjects, listRoutines, queryOne, routineDefinition } from "../api";
 import { hasSchemas, qualifiedName, renameTableSql, selectPageSql, sessionDb } from "../dialect";
 import { useContextMenu } from "./ContextMenu";
 import { PromptDialog } from "./PromptDialog";
@@ -37,6 +37,10 @@ interface Props {
 }
 
 const COLLAPSED_KEY = "everysql.collapsedFolders";
+/** Schemas holding any table, view or routine, in order. */
+const schemasOf = (list: { schema: string | null }[], rl: { schema: string | null }[]) =>
+  [...new Set([...list, ...rl].map((o) => o.schema ?? ""))].sort((a, b) => a.localeCompare(b));
+
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
@@ -54,7 +58,11 @@ export function Sidebar(props: Props) {
   });
   const [dbs, setDbs] = useState<Record<string, Load<string[]>>>({});
   const [objs, setObjs] = useState<Record<string, Load<DbObject[]>>>({});
+  /** Functions and procedures per `conn:db`, loaded with the objects (only read while those are loaded). */
+  const [routines, setRoutines] = useState<Record<string, DbRoutine[]>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  /** Schemas that have been opened (shown green), keyed like `s:conn:db:schema`. */
+  const [openedSchemas, setOpenedSchemas] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -110,20 +118,26 @@ export function Sidebar(props: Props) {
     const key = `${c.id}:${db}`;
     setObjs((m) => ({ ...m, [key]: { loading: true } }));
     try {
-      const list = await listObjects(c.id, c.driver, db);
+      // A failure to list routines (e.g. no permission) shouldn't hide the tables.
+      const [list, rl] = await Promise.all([listObjects(c.id, c.driver, db), listRoutines(c.id, c.driver, db).catch(() => [] as DbRoutine[])]);
+      setRoutines((m) => ({ ...m, [key]: rl }));
       setObjs((m) => ({ ...m, [key]: { data: list } }));
       if (hasSchemas(c.driver)) {
-        const schemas = [...new Set(list.map((o) => o.schema ?? ""))];
+        const schemas = schemasOf(list, rl);
         const def = c.driver === "postgres" ? "public" : "dbo";
         const open = schemas.includes(def) ? def : schemas.length === 1 ? schemas[0] : null;
-        if (open !== null) toggle(`s:${c.id}:${db}:${open}`, true);
+        if (open !== null) {
+          toggle(`s:${c.id}:${db}:${open}`, true);
+          setOpenedSchemas((s) => new Set(s).add(`s:${c.id}:${db}:${open}`));
+        }
       }
     } catch (e) {
       setObjs((m) => ({ ...m, [key]: { error: errorText(e) } }));
     }
   };
 
-  const clickConnection = (c: ConnectionConfig) => {
+  /** Double-click or arrow: expand/collapse, connecting first if needed. */
+  const openConnection = (c: ConnectionConfig) => {
     const key = `c:${c.id}`;
     setSelected(key);
     const opening = !expanded.has(key);
@@ -131,7 +145,7 @@ export function Sidebar(props: Props) {
     if (opening && !dbs[c.id]?.data) loadDbs(c);
   };
 
-  const clickDatabase = (c: ConnectionConfig, db: string) => {
+  const openDatabase = (c: ConnectionConfig, db: string) => {
     const key = `d:${c.id}:${db}`;
     setSelected(key);
     const opening = !expanded.has(key);
@@ -139,8 +153,23 @@ export function Sidebar(props: Props) {
     if (opening && !objs[`${c.id}:${db}`]?.data) loadObjs(c, db);
   };
 
+  const openSchema = (skey: string) => {
+    setSelected(skey);
+    toggle(skey);
+    setOpenedSchemas((s) => new Set(s).add(skey));
+  };
+
+  /** Close a database: collapse it and forget its objects, so it shows gray again. */
+  const closeDatabase = (c: ConnectionConfig, db: string) => {
+    setObjs((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== `${c.id}:${db}`)));
+    const inDb = (k: string) => k === `d:${c.id}:${db}` || k.startsWith(`s:${c.id}:${db}:`) || k.startsWith(`g:${c.id}:${db}:`);
+    setExpanded((s) => new Set([...s].filter((k) => !inDb(k))));
+    setOpenedSchemas((s) => new Set([...s].filter((k) => !inDb(k))));
+  };
+
   const disconnect = async (c: ConnectionConfig) => {
     await api.disconnect(c.id).catch(() => {});
+    setOpenedSchemas((s) => new Set([...s].filter((k) => !k.startsWith(`s:${c.id}:`))));
     setExpanded((s) => new Set([...s].filter((k) => !k.includes(`:${c.id}`))));
     setDbs((m) => ({ ...m, [c.id]: {} }));
     setObjs((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(c.id + ":"))));
@@ -238,7 +267,11 @@ export function Sidebar(props: Props) {
 
   const f = filter.trim().toLowerCase();
   const hit = (name: string) => !!f && name.toLowerCase().includes(f);
-  const objsOf = (c: ConnectionConfig, db: string) => objs[`${c.id}:${db}`]?.data ?? [];
+  /** Loaded tables, views and routines of a database (for search). */
+  const objsOf = (c: ConnectionConfig, db: string): { schema: string | null; name: string }[] => {
+    const data = objs[`${c.id}:${db}`]?.data;
+    return data ? [...data, ...(routines[`${c.id}:${db}`] ?? [])] : [];
+  };
   /** While searching: does anything loaded under this node match? */
   const schemaHasHit = (c: ConnectionConfig, db: string, schema: string) =>
     objsOf(c, db).some((o) => (o.schema ?? "") === schema && hit(o.name));
@@ -277,11 +310,62 @@ export function Sidebar(props: Props) {
       ["Tables", inScope.filter((o) => o.type === "table")],
       ["Views", inScope.filter((o) => o.type === "view")],
     ];
+    const funcs = (routines[`${c.id}:${db}`] ?? []).filter((r) => (schema === null || r.schema === schema) && (!f || all || hit(r.name)));
     const refresh = () => loadObjs(c, db);
-    return groups.map(([label, items]) => {
-      if (!items.length && (label === "Views" || f)) return null;
+    // Tables starts open; Views and Functions start closed. Each remembers being toggled.
+    const isOpen = (gkey: string, label: string) => (label === "Tables" ? !expanded.has(gkey + ":closed") : expanded.has(gkey + ":open"));
+    const flip = (gkey: string, label: string) => toggle(gkey + (label === "Tables" ? ":closed" : ":open"));
+    const fkey = `g:${c.id}:${db}:${schema ?? ""}:Functions`;
+    // While searching, open the groups with matches.
+    const fOpen = isOpen(fkey, "Functions") || (!!f && funcs.length > 0);
+    const functionsGroup =
+      c.driver === "sqlite" || (f && !funcs.length) ? null : (
+        <div key={fkey}>
+          <Row
+            depth={depth}
+            icon={fOpen ? "▾" : "▸"}
+            label="Functions"
+            count={funcs.length}
+            muted
+            onClick={() => flip(fkey, "Functions")}
+            onContextMenu={(e) => menu.open(e, [{ label: "Refresh", onClick: refresh }])}
+          />
+          {fOpen &&
+            funcs.map((r) => {
+              const key = `r:${c.id}:${db}:${r.schema ?? ""}:${r.name}:${r.id ?? ""}`;
+              const show = () =>
+                routineDefinition(c.id, c.driver, db, r)
+                  .then((sql) => onNewQuery(c, db, sql))
+                  .catch((e) => alert(errorText(e)));
+              return (
+                <Row
+                  key={key}
+                  depth={depth + 1}
+                  icon=""
+                  glyph={r.type === "procedure" ? "ⓟ" : "ƒ"}
+                  label={r.args !== undefined ? `${r.name}(${r.args})` : r.name}
+                  hl={f}
+                  selected={selected === key}
+                  onClick={() => setSelected(key)}
+                  onDoubleClick={show}
+                  onContextMenu={(e) =>
+                    menu.open(e, [
+                      { label: r.type === "procedure" ? "Show procedure" : "Show function", onClick: show },
+                      { label: "Refresh", onClick: refresh },
+                      { separator: true },
+                      { label: "Copy name", onClick: () => navigator.clipboard.writeText(r.name) },
+                      { label: "Copy qualified name", onClick: () => navigator.clipboard.writeText(qualifiedName(c.driver, db, r.schema, r.name)) },
+                    ])
+                  }
+                />
+              );
+            })}
+        </div>
+      );
+    return [...groups.map(([label, items]) => {
+      if (f && !items.length) return null;
       const gkey = `g:${c.id}:${db}:${schema ?? ""}:${label}`;
-      const open = !expanded.has(gkey + ":closed");
+      const open = isOpen(gkey, label) || (!!f && label !== "Tables");
       return (
         <div key={gkey}>
           <Row
@@ -290,7 +374,7 @@ export function Sidebar(props: Props) {
             label={label}
             count={items.length}
             muted
-            onClick={() => toggle(gkey + ":closed")}
+            onClick={() => flip(gkey, label)}
             onContextMenu={
               label === "Tables"
                 ? (e) =>
@@ -336,7 +420,7 @@ export function Sidebar(props: Props) {
             })}
         </div>
       );
-    });
+    }), functionsGroup];
   };
 
   const renderConnection = (c: ConnectionConfig, depth: number, parentHit = false) => {
@@ -354,9 +438,11 @@ export function Sidebar(props: Props) {
           label={c.name}
           hl={f}
           bold
-          live={!!dbl?.data}
+          off={!dbl?.data}
           selected={selected === ckey}
-          onClick={() => clickConnection(c)}
+          onClick={() => setSelected(ckey)}
+          onDoubleClick={() => openConnection(c)}
+          onTwisty={() => openConnection(c)}
           dnd={{
             draggable: true,
             onDragStart: (e) => {
@@ -368,6 +454,7 @@ export function Sidebar(props: Props) {
           }}
           onContextMenu={(e) =>
             menu.open(e, [
+              ...(dbl?.data ? [] : [{ label: "Connect", onClick: () => openConnection(c) }, { separator: true }]),
               { label: "New query", onClick: () => onNewQuery(c) },
               ...(c.driver !== "sqlite"
                 ? [{ label: c.driver === "oracle" ? "New schema…" : "New database…", onClick: () => props.onCreateDatabase(c, (name) => afterCreate(c, name)) }]
@@ -409,11 +496,17 @@ export function Sidebar(props: Props) {
                   icon={dOpen ? "▾" : "▸"}
                   label={db}
                   hl={f}
-                  glyph="⛁"
+                  node={<NodeIcon kind="database" open={!!ol?.data} />}
                   selected={selected === dkey}
-                  onClick={() => clickDatabase(c, db)}
+                  onClick={() => setSelected(dkey)}
+                  onDoubleClick={() => openDatabase(c, db)}
+                  onTwisty={() => openDatabase(c, db)}
                   onContextMenu={(e) =>
                     menu.open(e, [
+                      ol?.data || ol?.loading
+                        ? { label: "Close database", onClick: () => closeDatabase(c, db) }
+                        : { label: "Open database", onClick: () => openDatabase(c, db) },
+                      { separator: true },
                       { label: "New query", onClick: () => onNewQuery(c, db) },
                       {
                         label: "New table…",
@@ -446,7 +539,7 @@ export function Sidebar(props: Props) {
                 {dOpen &&
                   ol?.data &&
                   (hasSchemas(c.driver)
-                    ? [...new Set(ol.data.map((o) => o.schema ?? ""))].map((schema) => {
+                    ? schemasOf(ol.data, routines[`${c.id}:${db}`] ?? []).map((schema) => {
                         if (f && !dAll && !hit(schema) && !schemaHasHit(c, db, schema)) return null;
                         const skey = `s:${c.id}:${db}:${schema}`;
                         const sAll = dAll || hit(schema);
@@ -456,14 +549,13 @@ export function Sidebar(props: Props) {
                             <Row
                               depth={depth + 2}
                               icon={sOpen ? "▾" : "▸"}
-                              glyph="◇"
+                              node={<NodeIcon kind="schema" open={openedSchemas.has(skey)} />}
                               label={schema}
                               hl={f}
                               selected={selected === skey}
-                              onClick={() => {
-                                setSelected(skey);
-                                toggle(skey);
-                              }}
+                              onClick={() => setSelected(skey)}
+                              onDoubleClick={() => openSchema(skey)}
+                              onTwisty={() => openSchema(skey)}
                               onContextMenu={(e) =>
                                 menu.open(e, [
                                   { label: "New query", onClick: () => onNewQuery(c, db) },
@@ -624,13 +716,18 @@ function Row(props: {
   count?: number;
   bold?: boolean;
   muted?: boolean;
-  live?: boolean;
+  /** Connection not connected: draw the driver logo gray. */
+  off?: boolean;
+  /** Icon to show in place of `glyph`. */
+  node?: React.ReactNode;
   spinner?: boolean;
   selected?: boolean;
   dropActive?: boolean;
   dnd?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean };
   onClick?: () => void;
   onDoubleClick?: () => void;
+  /** Clicking the ▸/▾ arrow (instead of the row's onClick). */
+  onTwisty?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
@@ -649,15 +746,27 @@ function Row(props: {
       title={props.label}
       {...props.dnd}
     >
-      <span className="tree-twisty">{props.icon ?? ""}</span>
+      <span
+        className={"tree-twisty" + (props.onTwisty ? " clickable" : "")}
+        onClick={
+          props.onTwisty &&
+          ((e) => {
+            e.stopPropagation();
+            props.onTwisty!();
+          })
+        }
+        onDoubleClick={props.onTwisty && ((e) => e.stopPropagation())}
+      >
+        {props.icon ?? ""}
+      </span>
       {props.spinner && <span className="spinner small" />}
-      {props.driver && <DriverIcon driver={props.driver} />}
+      {props.driver && <DriverIcon driver={props.driver} off={props.off} />}
+      {props.node}
       {props.glyph && <span className="tree-glyph">{props.glyph}</span>}
       <span className="tree-label">
         <Highlight text={props.label} query={props.hl} />
       </span>
       {props.count !== undefined && <span className="tree-count">{props.count}</span>}
-      {props.live && <span className="live-dot" title="Connected" />}
     </div>
   );
 }
