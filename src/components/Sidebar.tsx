@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionConfig, DbObject, DbRoutine, Driver } from "../types";
 import { DriverIcon, NodeIcon } from "./DriverIcon";
 import { api, errorText, listDatabases, listObjects, listRoutines, queryOne, routineDefinition } from "../api";
-import { hasSchemas, qualifiedName, renameTableSql, selectPageSql, sessionDb } from "../dialect";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { hasSchemas, qualifiedName, renameTableSql, selectPageSql, sessionDb, truncateTableSql } from "../dialect";
 import { useContextMenu } from "./ContextMenu";
 import { PromptDialog } from "./PromptDialog";
 
@@ -288,6 +289,24 @@ export function Sidebar(props: Props) {
       },
     });
 
+  /** Deletes every row and restarts the auto-increment numbering (Navicat's Truncate Table). */
+  const truncateTable = async (c: ConnectionConfig, db: string, o: DbObject) => {
+    const restarts = c.driver !== "oracle";
+    const msg =
+      `Delete ALL rows of “${o.name}”?` +
+      (restarts ? "\n\nAuto-increment ids start over from 1." : "") +
+      "\n\nThis cannot be undone.";
+    if (!(await ask(msg, { title: "Truncate table", kind: "warning", okLabel: "Truncate" }))) return;
+    const { statements, optional } = truncateTableSql(c.driver, db, o.schema, o.name);
+    const sdb = sessionDb(c.driver, db);
+    try {
+      for (const s of statements) await queryOne(c.id, sdb, s);
+      if (optional) await queryOne(c.id, sdb, optional).catch(() => {});
+    } catch (e) {
+      alert(errorText(e));
+    }
+  };
+
   // ---------- search ----------
 
   const f = filter.trim().toLowerCase();
@@ -431,6 +450,7 @@ export function Sidebar(props: Props) {
                       ...(o.type === "table" ? [{ label: "Design table", onClick: () => props.onDesignTable(c, db, o.schema, o.name) }] : []),
                       { label: "Query this " + o.type, onClick: () => onNewQuery(c, db, sql) },
                       { label: "Rename…", onClick: () => renameTable(c, db, o) },
+                      ...(o.type === "table" ? [{ label: "Truncate table…", danger: true, onClick: () => truncateTable(c, db, o) }] : []),
                       { separator: true },
                       { label: "Dump SQL file…", onClick: () => props.onDump(c, db, [o], list) },
                       ...(o.type === "table" ? [{ label: "Copy table to…", onClick: () => props.onCopyTable(c, db, o) }] : []),

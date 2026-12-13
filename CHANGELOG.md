@@ -4,6 +4,25 @@ Every push to `main` is released as the next patch version. Add a section for
 the next version (or under `## Unreleased`) with the change: the release takes
 its notes from the section matching its version, else from `Unreleased`.
 
+## 1.0.6 — 2026-12-14
+
+- Grid: an empty table shows one blank "(N/A)" row to type into, like
+  Navicat.
+- Grid: Enter or ↓ on the last row saves the new row, then adds the next
+  blank one. Tab (or ← →) moves between its columns without saving.
+- Grid: a new row nothing was typed into shows "(N/A)" (it won't be saved);
+  once something is typed, its other cells show "(Default)".
+- Tree: **Truncate table…** on a table's right-click menu deletes all rows
+  and restarts auto-increment ids (PostgreSQL `RESTART IDENTITY`; SQLite
+  also resets its sequence; Oracle keeps identity numbering).
+- Design table (MySQL / MariaDB): **Auto increment** box next to the table
+  name sets the next id.
+- Design table: ↑/↓ move between fields; ↓ on the last field adds a new one,
+  and leaving it (↑ or clicking another field) drops it again if nothing was
+  filled in.
+- Design table (MySQL / MariaDB): the Length column is now **Length / Values**
+  and shows how to enter `enum` / `set` values (`'A','B','C'`).
+
 ## 1.0.5 — 2026-12-14
 
 - The portable data file is always `EverySQL.json`, whatever the program

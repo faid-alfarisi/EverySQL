@@ -81,6 +81,23 @@ export function renameTableSql(d: Driver, db: string, schema: string | null, fro
   }
 }
 
+/**
+ * Empties a table and restarts its auto-increment / identity numbering where the
+ * database does that (Oracle's TRUNCATE keeps identity columns counting).
+ * `optional` may fail harmlessly (SQLite has no sqlite_sequence until a table uses AUTOINCREMENT).
+ */
+export function truncateTableSql(d: Driver, db: string, schema: string | null, table: string): { statements: string[]; optional?: string } {
+  const t = qualifiedName(d, db, schema, table);
+  switch (d) {
+    case "postgres":
+      return { statements: [`TRUNCATE TABLE ${t} RESTART IDENTITY`] };
+    case "sqlite":
+      return { statements: [`DELETE FROM ${t}`], optional: `DELETE FROM sqlite_sequence WHERE name = ${quoteLiteral(d, table)}` };
+    default:
+      return { statements: [`TRUNCATE TABLE ${t}`] };
+  }
+}
+
 export function listDatabasesSql(d: Driver): string {
   switch (d) {
     case "mysql":

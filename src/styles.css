@@ -380,14 +380,18 @@ input.full { width: 100%; }
 .design-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 .design-head label { font-weight: 600; font-size: 12px; color: var(--muted); }
 .design-head input { width: 260px; height: 28px; font-weight: 600; }
+.design-head input.design-autoinc { width: 90px; font-weight: normal; }
 .design-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0 16px; }
-.design-grid { border-collapse: collapse; width: 100%; min-width: 900px; table-layout: fixed; }
+/* Fixed-width columns; Comment (no width) takes the rest, at least ~200px, with a horizontal scrollbar below that. */
+.design-grid { border-collapse: collapse; width: 100%; min-width: 1200px; table-layout: fixed; }
+.design-grid.narrow { min-width: 700px; }
 .design-grid th {
   position: sticky; top: 0; z-index: 1; background: var(--panel-2); text-align: left; font-weight: 600; font-size: 12px;
   padding: 7px 8px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); white-space: nowrap;
 }
 .design-grid td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0; height: 30px; }
 .design-grid th.num, .design-grid td.num { width: 82px; }
+.design-grid th.lenvals, .design-grid td.lenvals { width: 140px; }
 .design-grid th.chk, .design-grid td.chk { width: 72px; text-align: center; }
 .design-grid th.mark, .design-grid td.mark { width: 22px; text-align: center; color: var(--accent); font-size: 11px; padding: 0; }
 .design-grid tr.added td.mark { color: #2e9d4f; font-weight: 700; }

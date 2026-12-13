@@ -54,6 +54,8 @@ export interface Design {
   fields: Field[];
   indexes: Index[];
   pkName: string | null;
+  /** MySQL / MariaDB: the table's next AUTO_INCREMENT value ("" = not set). */
+  autoIncrement?: string;
   sqlite?: { fks: SqliteFk[]; triggers: string[]; hasChecks: boolean; fkOn: boolean };
 }
 
@@ -247,7 +249,10 @@ export async function loadDesign(conn: ConnectionConfig, db: string, schema: str
         if (r[3] === null) ix.locked = true; // functional index part
         else ix.columns.push(r[3] + (r[4] ? `(${r[4]})` : "") + (r[5] === "D" ? " DESC" : ""));
       }
-      return { table, fields, indexes, pkName: null };
+      // From SHOW CREATE TABLE: information_schema may show a cached, stale value (MySQL 8).
+      const ddl = (await rows(`SHOW CREATE TABLE ${qualifiedName(d, db, null, table)}`))[0]?.[1] ?? "";
+      const autoIncrement = ddl.slice(ddl.lastIndexOf(")")).match(/\bAUTO_INCREMENT=(\d+)/i)?.[1] ?? "";
+      return { table, fields, indexes, pkName: null, autoIncrement };
     }
 
     case "postgres": {
@@ -535,6 +540,11 @@ export function designSql(t: Target, origIn: Design | null, curIn: Design): Plan
     problems.push(`Auto-increment field “${ai[0].name}” must be in the primary key (or first in an index).`);
   if (d === "sqlite" && ai[0] && !(pk.length === 1 && pk[0] === ai[0] && /^integer$/i.test(ai[0].type)))
     problems.push("In SQLite, auto increment needs a single INTEGER primary key field.");
+  const autoInc = isMy ? (cur.autoIncrement ?? "").trim() : "";
+  if (autoInc && !/^\d+$/.test(autoInc)) problems.push("Auto increment must be a whole number.");
+  /** MySQL: sets the next AUTO_INCREMENT value when it was changed. */
+  const autoIncSql = (table: string) =>
+    autoInc && /^\d+$/.test(autoInc) && autoInc !== (orig?.autoIncrement ?? "") ? `ALTER TABLE ${tq(table)} AUTO_INCREMENT = ${autoInc}` : null;
   const ixNames = new Set<string>();
   cur.indexes.forEach((ix, i) => {
     if (!ix.name) problems.push(`Index ${i + 1} has no name.`);
@@ -664,6 +674,8 @@ export function designSql(t: Target, origIn: Design | null, curIn: Design): Plan
       const s = f.comment ? commentSql(cur.table, f.name, "", f.comment) : null;
       if (s) stmts.push(s);
     }
+    const ai = autoIncSql(cur.table);
+    if (ai) stmts.push(ai);
     return { statements: problems.length ? [] : tx(stmts), problems, notes, destructive };
   }
 
@@ -728,6 +740,8 @@ export function designSql(t: Target, origIn: Design | null, curIn: Design): Plan
     }
     if (clauses.length) stmts.push(`ALTER TABLE ${T}\n  ${clauses.join(",\n  ")}`);
     if (tableRenamed) stmts.push(`RENAME TABLE ${T} TO ${tq(cur.table)}`);
+    const aiStmt = autoIncSql(cur.table);
+    if (aiStmt) stmts.push(aiStmt);
     return { statements: problems.length ? [] : stmts, problems, notes, destructive };
   }
 

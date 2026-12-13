@@ -310,23 +310,35 @@ export function TableTab({ conn, database, schema, table, objectType, onOpenQuer
     const p = pendRef.current;
     setPend(null);
     if (newRowsRef.current.length) {
+      const typed = newRowsRef.current.some((v) => Object.keys(v).length > 0);
       setNew([]);
       const last = (dataRef.current?.rows.length ?? 1) - 1;
       if (last >= 0) setFocusCell({ r: last, c: activeRef.current?.c ?? 0, n: Date.now() });
-      setStatus("New rows discarded");
+      if (typed) setStatus("New rows discarded");
     } else if (p) setStatus("Edits discarded");
   };
 
-  /** ↓ on the last row: save an edited stored row first, then add an empty row below and go to it. */
+  /**
+   * ↓ or Enter on the last row (and Add row): save the row being left (an edited
+   * stored row or the new rows), like Navicat, then add an empty row below and go to it.
+   */
   const appendRow = async (c: number) => {
     if (!dataRef.current) return;
-    if (!newRowsRef.current.length && !(await postPending())) return;
     const list = newRowsRef.current;
     // ↓ on an untouched new row stays there instead of piling up empty rows.
     if (list.length && !Object.keys(list[list.length - 1]).length) return;
-    setNew([...list, {}]);
-    setFocusCell({ r: dataRef.current.rows.length + list.length, c, n: Date.now() });
+    if (!(await postPending())) return;
+    const cur = dataRef.current;
+    if (!cur) return;
+    const rest = newRowsRef.current;
+    setNew([...rest, {}]);
+    setFocusCell({ r: cur.rows.length + rest.length, c, n: performance.now() });
   };
+
+  // An empty table shows one untouched new row ("(N/A)"), ready to type into, like Navicat.
+  useEffect(() => {
+    if (editable && data && data.rows.length === 0 && newRows.length === 0) setNew([{}]);
+  }, [editable, data, newRows.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Ctrl+V: tab-separated rows (as Copy rows gives). On a new row they fill it and add more

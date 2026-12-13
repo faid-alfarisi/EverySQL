@@ -124,6 +124,11 @@ export function DataGrid(props: DataGridProps) {
     if (nv) return c in nv;
     return !!pending && pending.r === r && c in pending.values && pending.values[c] !== rows[r][c];
   };
+  /** A new row nothing was typed into yet: it won't be saved, so its cells show "(N/A)". */
+  const isBlankNew = (r: number) => {
+    const nv = newVals(r);
+    return !!nv && Object.keys(nv).length === 0;
+  };
   /** Unsaved: an edited row, or a new row with anything typed in. */
   const isUnsaved = (r: number) => {
     const nv = newVals(r);
@@ -758,7 +763,7 @@ export function DataGrid(props: DataGridProps) {
                 </button>
               )}
               {isEditing ? null : isDefault(r, c) ? (
-                <span className="default-val">(Default)</span>
+                <span className="default-val">{isBlankNew(r) ? "(N/A)" : "(Default)"}</span>
               ) : v === null ? (
                 "NULL"
               ) : (

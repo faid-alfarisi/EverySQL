@@ -117,6 +117,46 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
     setTimeout(() => rootRef.current?.querySelector<HTMLInputElement>(`[data-row="${i}"] input`)?.focus());
   };
 
+  // Leaving a new last field that is still completely empty (↑ or a click on
+  // another field) drops it again; anything filled in keeps it.
+  const prevSelKey = useRef<string | null>(null);
+  useEffect(() => {
+    const left = prevSelKey.current;
+    prevSelKey.current = cur.fields[selField]?.key ?? null;
+    const last = cur.fields[cur.fields.length - 1];
+    if (!left || !last || last.key !== left || prevSelKey.current === left || cur.fields.length < 2) return;
+    const blank = !last.name.trim() && !last.type.trim() && !last.length.trim() && !last.scale.trim() && !last.default.trim() && !last.comment.trim() && !last.notNull && !last.autoInc && !last.pk;
+    if (blank && !origField.has(last.key)) setFields((fs) => fs.filter((f) => f.key !== left));
+  }, [selField]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** ↑/↓ in the fields grid move to the same box one field up or down; ↓ on the last field adds one (like Navicat). */
+  const onFieldKey = (e: React.KeyboardEvent<HTMLTableSectionElement>) => {
+    if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const el = e.target as HTMLInputElement;
+    // The type box keeps its arrows for picking from the type suggestions.
+    if (el.tagName !== "INPUT" || el.list) return;
+    const tr = el.closest("tr");
+    const td = el.closest("td");
+    if (!tr || !td) return;
+    const i = Number(tr.dataset.row);
+    const col = Array.from(tr.children).indexOf(td) + 1;
+    const j = i + (e.key === "ArrowDown" ? 1 : -1);
+    e.preventDefault();
+    if (j < 0) return;
+    if (j >= cur.fields.length) {
+      const last = cur.fields[cur.fields.length - 1];
+      // Don't pile up empty fields.
+      if (last && !last.name.trim() && !last.type.trim()) return;
+      setFields((fs) => [...fs, emptyField(d)]);
+    }
+    setSelField(j);
+    setTimeout(() => {
+      const row = rootRef.current?.querySelector(`[data-row="${j}"]`);
+      const box = row?.querySelector<HTMLInputElement>(`td:nth-child(${col}) input`);
+      (box && !box.disabled ? box : row?.querySelector<HTMLInputElement>("input"))?.focus();
+    });
+  };
+
   const deleteField = () => {
     if (!cur.fields[selField]) return;
     const gone = cur.fields[selField];
@@ -274,6 +314,19 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
       <div className="design-head">
         <label>Table name</label>
         <input value={cur.table} onChange={(e) => setCur((c) => ({ ...c, table: e.target.value }))} placeholder="new_table" spellCheck={false} autoFocus={isNew} />
+        {isMy && (
+          <>
+            <label title="The id the next inserted row gets (AUTO_INCREMENT). MySQL won't set it below the highest id already used.">Auto increment</label>
+            <input
+              className="design-autoinc"
+              value={cur.autoIncrement ?? ""}
+              onChange={(e) => setCur((c) => ({ ...c, autoIncrement: e.target.value.replace(/\D/g, "") }))}
+              placeholder="1"
+              inputMode="numeric"
+              spellCheck={false}
+            />
+          </>
+        )}
         <span className="muted small">
           in {schema ? `${database}.${schema}` : database} · {conn.name}
         </span>
@@ -297,18 +350,20 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
             <thead>
               <tr>
                 <th className="mark" />
-                <th style={{ width: "18%" }}>Name</th>
-                <th style={{ width: "16%" }}>Type</th>
-                <th className="num">Length</th>
+                <th style={{ width: 200 }}>Name</th>
+                <th style={{ width: 160 }}>Type</th>
+                <th className={"num" + (isMy ? " lenvals" : "")} title={isMy ? "Length, or for enum and set the allowed values: 'A','B','C'" : undefined}>
+                  {isMy ? "Length / Values" : "Length"}
+                </th>
                 <th className="num">Decimals</th>
                 <th className="chk">Not null</th>
                 <th className="chk">Auto inc</th>
                 <th className="chk">Key</th>
-                <th style={{ width: "16%" }}>Default</th>
+                <th style={{ width: 180 }}>Default</th>
                 {hasComments && <th>Comment</th>}
               </tr>
             </thead>
-            <tbody>
+            <tbody onKeyDown={onFieldKey}>
               {cur.fields.map((f, i) => {
                 const o = origField.get(f.key);
                 const state = isNew ? "" : !o ? "added" : fieldChanged(o, f) ? "changed" : "";
@@ -321,7 +376,19 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
                     <td>
                       <input list={`types-${d}`} value={f.type} onChange={(e) => updateField(i, { type: e.target.value })} spellCheck={false} disabled={!!f.generated && d === "mssql"} />
                     </td>
-                    <td className="num"><input value={f.length} onChange={(e) => updateField(i, { length: e.target.value })} spellCheck={false} /></td>
+                    <td className={"num" + (isMy ? " lenvals" : "")}>
+                      {isMy && /^(enum|set)$/i.test(f.type.trim()) ? (
+                        <input
+                          value={f.length}
+                          onChange={(e) => updateField(i, { length: e.target.value })}
+                          spellCheck={false}
+                          placeholder="'A','B','C'"
+                          title={`The allowed values, each in single quotes: 'A','B','C'`}
+                        />
+                      ) : (
+                        <input value={f.length} onChange={(e) => updateField(i, { length: e.target.value })} spellCheck={false} />
+                      )}
+                    </td>
                     <td className="num"><input value={f.scale} onChange={(e) => updateField(i, { scale: e.target.value })} spellCheck={false} /></td>
                     <td className="chk"><input type="checkbox" checked={f.notNull} onChange={(e) => updateField(i, { notNull: e.target.checked })} /></td>
                     <td className="chk"><input type="checkbox" checked={f.autoInc} onChange={(e) => updateField(i, { autoInc: e.target.checked })} disabled={!!f.generated} /></td>
@@ -353,7 +420,13 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
             </tbody>
           </table>
           <button className="btn small add design-add" onClick={() => addField()}>＋ Add field</button>
-          <p className="hint design-hint">Default is an SQL expression: write <code>'text'</code> with quotes for text, <code>0</code>, <code>NULL</code> or a function such as <code>CURRENT_TIMESTAMP</code>.</p>
+          <p className="hint design-hint">Default is an SQL expression: write <code>'text'</code> with quotes for text, <code>0</code>, <code>NULL</code> or a function such as <code>CURRENT_TIMESTAMP</code>.
+            {isMy && (
+              <>
+                {" "}For <code>enum</code> and <code>set</code>, put the allowed values in Length / Values: <code>'A','B','C'</code>.
+              </>
+            )}
+          </p>
           <datalist id={`types-${d}`}>
             {TYPE_SUGGESTIONS[d].map((t) => (
               <option key={t} value={t} />
@@ -364,7 +437,7 @@ export function DesignTab({ conn, database, schema, table, active, onSaved, onDi
 
       {view === "indexes" && (
         <div className="design-scroll">
-          <table className="design-grid">
+          <table className="design-grid narrow">
             <thead>
               <tr>
                 <th className="mark" />
