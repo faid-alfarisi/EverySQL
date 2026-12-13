@@ -131,7 +131,8 @@ export function DataGrid(props: DataGridProps) {
     return !!pending && pending.r === r && Object.keys(pending.values).some((c) => isDirty(r, +c));
   };
   const menu = useContextMenu();
-  const [picker, setPicker] = useState<{ r: number; c: number; anchor: DOMRect } | null>(null);
+  /** `from`: the value the picker starts at (the editor's text when opened while editing). */
+  const [picker, setPicker] = useState<{ r: number; c: number; anchor: DOMRect; from: string | null } | null>(null);
 
   const colKey = columns.join("\u0001");
   useEffect(() => {
@@ -317,21 +318,18 @@ export function DataGrid(props: DataGridProps) {
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
   };
 
-  const startEdit = (r: number, c: number, initial?: string) => {
+  /** `inline`: edit multi-line values in the cell too (a click), instead of the cell editor panel (Enter). */
+  const startEdit = (r: number, c: number, initial?: string, inline = false) => {
     if (!onCommitEdit) return;
     const current = val(r, c);
-    if (initial === undefined && current !== null && current.includes("\n") && props.onEditMultiline) return props.onEditMultiline(r, c);
+    if (!inline && initial === undefined && current !== null && current.includes("\n") && props.onEditMultiline) return props.onEditMultiline(r, c);
     editDone.current = false;
     setEditing({ r, c, value: initial ?? current ?? "", mode: initial === undefined ? "caret" : "overwrite" });
   };
 
-  /** A click's edit: multi-line values stay selected (Enter opens them in the cell editor). */
+  /** A click edits in the cell, multi-line values included. */
   const clickEditRef = useRef((_r: number, _c: number) => {});
-  clickEditRef.current = (r: number, c: number) => {
-    const v = val(r, c);
-    if (v !== null && v.includes("\n")) return;
-    startEdit(r, c);
-  };
+  clickEditRef.current = (r: number, c: number) => startEdit(r, c, undefined, true);
 
   /** Ends inline editing, handing the value over when it changed. */
   const commit = async (value: string) => {
@@ -498,18 +496,42 @@ export function DataGrid(props: DataGridProps) {
 
   const openPicker = (r: number, c: number) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
-    if (el && kindOf(c)) setPicker({ r, c, anchor: el.getBoundingClientRect() });
+    if (!el || !kindOf(c)) return;
+    let from = val(r, c);
+    if (editing && editing.r === r && editing.c === c) {
+      // Keep what was typed: it becomes the cell's edit and the picker's starting point.
+      const typed = el.querySelector<HTMLInputElement>("input.cell-editor")?.value ?? editing.value;
+      commit(typed);
+      from = typed === "" && from === null ? null : typed;
+    }
+    setPicker({ r, c, anchor: el.getBoundingClientRect(), from });
   };
 
-  const onEditorKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const onEditorKey = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (!editing) return;
     e.stopPropagation();
     const input = e.currentTarget;
     const v = input.value;
+    const multi = input instanceof HTMLTextAreaElement;
+    const caret = input.selectionStart ?? 0;
     const atStart = input.selectionStart === 0 && input.selectionEnd === 0;
     const atEnd = input.selectionStart === v.length && input.selectionEnd === v.length;
     const overwrite = editing.mode === "overwrite";
     const stop = () => e.preventDefault();
+    if (kindOf(editing.c) && (e.key === "F4" || (e.altKey && e.key === "ArrowDown"))) {
+      stop();
+      return openPicker(editing.r, editing.c);
+    }
+    if (multi && e.key === "Enter" && (e.ctrlKey || e.altKey)) {
+      // Ctrl+Enter / Alt+Enter: a new line; plain Enter still saves and moves on.
+      stop();
+      input.setRangeText("\n", input.selectionStart ?? v.length, input.selectionEnd ?? v.length, "end");
+      setEditing({ ...editing, value: input.value });
+      return;
+    }
+    // In a multi-line value, ↑/↓ move between its lines until the first/last line.
+    if (multi && e.key === "ArrowUp" && v.lastIndexOf("\n", caret - 1) >= 0) return;
+    if (multi && e.key === "ArrowDown" && v.indexOf("\n", caret) >= 0) return;
     switch (e.key) {
       case "Enter":
         stop();
@@ -647,7 +669,8 @@ export function DataGrid(props: DataGridProps) {
                 (isSel ? " active" : "") +
                 (blockSize > 1 && inBlock(r, c) ? " in-block" : "") +
                 (v === null ? " null" : "") +
-                (isDirty(r, c) ? " dirty" : "")
+                (isDirty(r, c) ? " dirty" : "") +
+                (isSel && kindOf(c) ? " has-pick" : "")
               }
               style={{ left: offsets[c], width: widths[c] }}
               onMouseDown={(e) => {
@@ -668,21 +691,37 @@ export function DataGrid(props: DataGridProps) {
               title={v !== null && v.length > 40 ? v.slice(0, 2000) : undefined}
             >
               {isEditing ? (
-                <input
-                  className="cell-editor"
-                  autoFocus
-                  value={editing.value}
-                  onChange={(e) => setEditing({ ...editing, value: e.target.value })}
-                  onKeyDown={onEditorKey}
-                  onFocus={(e) => editing.mode === "overwrite" && e.currentTarget.setSelectionRange(editing.value.length, editing.value.length)}
-                  onBlur={(e) => commit(e.currentTarget.value)}
-                />
+                editing.value.includes("\n") ? (
+                  <textarea
+                    className="cell-editor multi"
+                    autoFocus
+                    rows={1}
+                    value={editing.value}
+                    onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                    onKeyDown={onEditorKey}
+                    onFocus={(e) => e.currentTarget.setSelectionRange(editing.value.length, editing.value.length)}
+                    onBlur={(e) => commit(e.currentTarget.value)}
+                  />
+                ) : (
+                  <input
+                    className="cell-editor"
+                    autoFocus
+                    value={editing.value}
+                    onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                    onKeyDown={onEditorKey}
+                    onFocus={(e) => editing.mode === "overwrite" && e.currentTarget.setSelectionRange(editing.value.length, editing.value.length)}
+                    onBlur={(e) => commit(e.currentTarget.value)}
+                  />
+                )
               ) : null}
-              {isSel && !isEditing && kindOf(c) && (
+              {isSel && kindOf(c) && (
                 <button
                   className="cell-pick"
                   title={kindOf(c) === "date" ? "Pick a date (F4)" : "Pick a date and time (F4)"}
-                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault(); // keep the editor focused until the picker takes over
+                  }}
                   onDoubleClick={(e) => e.stopPropagation()}
                   onClick={() => openPicker(r, c)}
                 >
@@ -758,7 +797,7 @@ export function DataGrid(props: DataGridProps) {
       {picker && (
         <DatePicker
           kind={kindOf(picker.c) ?? "datetime"}
-          value={val(picker.r, picker.c)}
+          value={picker.from}
           anchor={picker.anchor}
           onClose={() => {
             setPicker(null);
@@ -768,7 +807,7 @@ export function DataGrid(props: DataGridProps) {
             const { r, c } = picker;
             setPicker(null);
             scrollRef.current?.focus();
-            if (v !== val(r, c)) onCommitEdit?.(r, c, v);
+            if (v !== picker.from) onCommitEdit?.(r, c, v);
           }}
         />
       )}
