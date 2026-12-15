@@ -305,7 +305,8 @@ input[type="checkbox"] { height: auto; }
 .btn.ghost:hover:not(:disabled) { color: var(--danger); background: var(--panel-2); }
 .btn.toggled { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .pill { margin-left: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; }
-.store-info { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.store-info { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+.store-info:hover { background: var(--border); color: var(--text); }
 code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 
 .tree-row.drop-target { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }

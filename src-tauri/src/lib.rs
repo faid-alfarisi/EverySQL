@@ -1,6 +1,7 @@
 mod config;
 mod db;
 mod secret;
+mod single;
 mod split;
 mod update;
 mod window;
@@ -164,6 +165,11 @@ async fn execute(
 #[tauri::command]
 fn store_info(state: tauri::State<'_, AppState>) -> config::StoreInfo {
     state.store.info()
+}
+
+#[tauri::command]
+fn show_data_file(state: tauri::State<'_, AppState>) -> DbResult<()> {
+    update::show_in_folder(state.store.info().path.as_ref())
 }
 
 #[tauri::command]
@@ -336,8 +342,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
+            let store = ConfigStore::new(dir);
+            let locks = app.path().app_local_data_dir()?.join("running");
+            match single::claim(app.handle(), &locks, store.info().path.as_ref()) {
+                single::Claim::First(lock) => app.manage(lock),
+                single::Claim::Taken => std::process::exit(0),
+            };
+            let folder = store.info().portable_folder;
             app.manage(AppState {
-                store: ConfigStore::new(dir),
+                store,
                 sessions: Mutex::new(HashMap::new()),
                 connecting: Default::default(),
                 connect_cancels: Default::default(),
@@ -345,6 +358,10 @@ pub fn run() {
             });
             app.manage(window::Tracker::default());
             if let Some(w) = app.get_webview_window("main") {
+                // Tells portable copies apart in the taskbar.
+                if let Some(folder) = folder {
+                    let _ = w.set_title(&format!("EverySQL - {folder}"));
+                }
                 window::restore(&w);
             }
             Ok(())
@@ -363,6 +380,7 @@ pub fn run() {
             write_text_file,
             append_text_file,
             store_info,
+            show_data_file,
             install_kind,
             open_release_link,
             get_settings,

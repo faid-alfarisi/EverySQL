@@ -1,8 +1,18 @@
 # Changelog
 
-Every push to `main` is released as the next patch version. Add a section for
+Every push to `main` is released as the next version (1.1.9 is followed by 1.2.0). Add a section for
 the next version (or under `## Unreleased`) with the change: the release takes
 its notes from the section matching its version, else from `Unreleased`.
+
+## 1.1.0 — 2026-12-16
+
+- Only one EverySQL runs per data file: starting it again brings the open
+  window forward, so two windows never show or save different versions of
+  `EverySQL.json`. A portable copy in another folder has its own data and can
+  still run at the same time.
+- Portable copies show their folder name in the window title and at the top
+  right; click it to see the data file in its folder. The installed version
+  no longer says "Portable".
 
 ## 1.0.8 — 2026-12-15
 

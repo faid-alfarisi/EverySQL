@@ -40,7 +40,7 @@ export function SettingsDialog({ onClose, storePath }: { onClose: () => void; st
   };
 
   const themes: { id: Theme; label: string }[] = [
-    { id: "auto", label: "Auto (follow Windows)" },
+    { id: "auto", label: "Auto" },
     { id: "light", label: "Light" },
     { id: "dark", label: "Dark" },
   ];

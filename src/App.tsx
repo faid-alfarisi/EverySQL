@@ -30,7 +30,7 @@ export default function App() {
   const [sidebarW, setSidebarW] = useState(() => getSettings().sidebarWidth);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [folders, setFolders] = useState<string[]>([]);
-  const [storeInfo, setStoreInfo] = useState<{ path: string; portable: boolean } | null>(null);
+  const [storeInfo, setStoreInfo] = useState<{ path: string; portableFolder: string | null } | null>(null);
   const [tool, setTool] = useState<React.ReactNode>(null);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [about, setAbout] = useState<false | "about" | "check">(false);
@@ -335,10 +335,15 @@ export default function App() {
         <MenuBar menus={menus} />
         <div className="spacer" />
         {loadError && <span className="error-text small">{loadError}</span>}
-        {storeInfo && (
-          <span className="muted small store-info" title={storeInfo.path}>
-            {storeInfo.portable ? "Portable" : "Profiles"}: {storeInfo.path.split(/[\\/]/).pop()}
-          </span>
+        {storeInfo?.portableFolder && (
+          <button
+            type="button"
+            className="muted small store-info"
+            title={`${storeInfo.path}\nClick to show it in its folder`}
+            onClick={() => api.showDataFile().catch((e) => setLoadError(errorText(e)))}
+          >
+            Portable · {storeInfo.portableFolder}
+          </button>
         )}
       </header>
 

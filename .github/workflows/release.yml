@@ -1,9 +1,9 @@
 # Builds EverySQL for Windows, macOS and Linux on every push to main and
-# publishes it as a GitHub release, one patch version per push:
-# v1.0.0, v1.0.1, v1.0.2, ...
+# publishes it as a GitHub release, one version per push. The patch number
+# goes up to 9, then the minor: v1.1.8, v1.1.9, v1.2.0, v1.2.1, ...
 #
-# The version in tauri.conf.json sets major.minor (and the first patch): bump
-# it to 1.1.0 and the next push is released as v1.1.0, then v1.1.1, ...
+# To jump ahead (a new major, say), raise the version in tauri.conf.json: the
+# next push is released as exactly that, and counting goes on from there.
 # The build gets the release's version (About box, exe details, file names)
 # without a commit for it.
 #
@@ -22,7 +22,7 @@ on:
         description: "Commit or branch to build (empty = main)"
         required: false
       version:
-        description: "Version to release, e.g. 1.0.4 (empty = next patch)"
+        description: "Version to release, e.g. 1.0.4 (empty = next one)"
         required: false
 
 # Releases are made one at a time, so two pushes never pick the same version.
@@ -55,12 +55,17 @@ jobs:
           if [ -n "$FIXED" ]; then
             version="${FIXED#v}"
           else
-            IFS=. read -r major minor patch <<< "$base"
-            # Highest patch already released for this major.minor.
+            version="$base"
+            # The highest version released so far.
             last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
-              | grep -E "^v${major}\.${minor}\.[0-9]+$" | sed -E 's/^v[0-9]+\.[0-9]+\.//' | sort -n | tail -1)
-            if [ -n "$last" ] && [ "$((last + 1))" -gt "$patch" ]; then patch=$((last + 1)); fi
-            version="$major.$minor.$patch"
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -1)
+            if [ -n "$last" ]; then
+              IFS=. read -r major minor patch <<< "$last"
+              # 1.0.8 -> 1.0.9 -> 1.1.0
+              if [ "$patch" -ge 9 ]; then next="$major.$((minor + 1)).0"; else next="$major.$minor.$((patch + 1))"; fi
+              # Whichever is higher: the next one, or the version in tauri.conf.json.
+              version=$(printf '%s\n' "$base" "$next" | sort -V | tail -1)
+            fi
           fi
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "::error::Release v$version already exists"

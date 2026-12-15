@@ -92,7 +92,9 @@ impl StoredConnection {
 #[serde(rename_all = "camelCase")]
 pub struct StoreInfo {
     pub path: String,
-    pub portable: bool,
+    /// The folder a portable copy runs from, to tell several apart. Not set
+    /// for an installed copy, even when its data sits next to the program.
+    pub portable_folder: Option<String>,
 }
 
 pub struct ConfigStore {
@@ -137,7 +139,13 @@ impl ConfigStore {
     }
 
     pub fn info(&self) -> StoreInfo {
-        StoreInfo { path: self.path.to_string_lossy().into_owned(), portable: self.portable }
+        let portable = self.portable && matches!(crate::update::install_kind().as_str(), "portable" | "appimage");
+        let folder = self.path.parent().filter(|_| portable);
+        StoreInfo {
+            path: self.path.to_string_lossy().into_owned(),
+            // A drive root (D:\) has no name of its own.
+            portable_folder: folder.map(|d| d.file_name().unwrap_or(d.as_os_str()).to_string_lossy().into_owned()),
+        }
     }
 
     /// Copies profiles saved by an older, non-portable run into the portable file.

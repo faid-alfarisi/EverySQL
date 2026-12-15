@@ -54,6 +54,29 @@ pub fn open_release_link(url: &str) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| format!("Could not open the browser: {e}"))
 }
 
+/// Shows the data file in the file manager.
+pub fn show_in_folder(file: &std::path::Path) -> Result<(), String> {
+    let dir = file.parent().unwrap_or(file);
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("explorer");
+        // Explorer wants the quotes after "/select,", so no automatic quoting.
+        // Nothing was saved yet: just open the folder.
+        if file.exists() {
+            cmd.raw_arg(format!("/select,\"{}\"", file.display()));
+        } else {
+            cmd.arg(dir);
+        }
+        cmd.spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
+    result.map(|_| ()).map_err(|e| format!("Could not open the folder: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

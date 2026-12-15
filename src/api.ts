@@ -31,7 +31,8 @@ export const api = {
   exportConnections: (path: string, ids: string[] | null, includePasswords: boolean) =>
     invoke<number>("export_connections", { path, ids, includePasswords }),
   importConnections: (path: string) => invoke<{ added: number; updated: number }>("import_connections", { path }),
-  storeInfo: () => invoke<{ path: string; portable: boolean }>("store_info"),
+  storeInfo: () => invoke<{ path: string; portableFolder: string | null }>("store_info"),
+  showDataFile: () => invoke<void>("show_data_file"),
   listFolders: () => invoke<string[]>("list_folders"),
   createFolder: (path: string) => invoke<void>("create_folder", { path }),
   renameFolder: (from: string, to: string) => invoke<void>("rename_folder", { from, to }),
