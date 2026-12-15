@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ConnectionConfig, Driver } from "../types";
 import { api, errorText, queryOne } from "../api";
 import { driverInfo, quoteIdent, quoteLiteral } from "../dialect";
+import { DialogHead } from "./DialogHead";
 
 export interface CreateDbOptions {
   name: string;
@@ -111,93 +112,94 @@ export function CreateDatabaseDialog({
   const label = d === "oracle" ? "schema" : "database";
 
   return (
-    <div className="modal-backdrop" onMouseDown={running ? undefined : onClose}>
+    <div className="modal-backdrop">
       <form
         className="modal"
-        onMouseDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           if (!invalid) create();
         }}
       >
-        <h2>New {label}</h2>
-        <div className="form">
-          <label>Connection</label>
-          <div>
-            <b>{conn.name}</b> <span className="muted small">({driverInfo(d).label})</span>
+        <DialogHead title={`New ${label}`} onClose={onClose} disabled={running} />
+        <div className="modal-body">
+          <div className="form">
+            <label>Connection</label>
+            <div>
+              <b>{conn.name}</b> <span className="muted small">({driverInfo(d).label})</span>
+            </div>
+
+            <label>{d === "oracle" ? "Schema (user)" : "Name"}</label>
+            <input autoFocus value={o.name} onChange={(e) => set({ name: e.target.value })} spellCheck={false} />
+
+            {isMy && (
+              <>
+                <label>Character set</label>
+                <select value={o.charset} onChange={(e) => set({ charset: e.target.value, collation: "" })}>
+                  <option value="">server default</option>
+                  {(charsets.length ? charsets : ["utf8mb4"]).map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <label>Collation</label>
+                <select value={o.collation} onChange={(e) => set({ collation: e.target.value })}>
+                  <option value="">default{o.charset ? ` for ${o.charset}` : ""}</option>
+                  {collationChoices.map((c) => (
+                    <option key={c.name} value={c.name}>{c.name}{c.isDefault ? " (default)" : ""}</option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {d === "postgres" && (
+              <>
+                <label>Encoding</label>
+                <select value={o.charset} onChange={(e) => set({ charset: e.target.value })}>
+                  <option value="">server default</option>
+                  {["UTF8", "LATIN1", "WIN1252", "SQL_ASCII"].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <label>Owner</label>
+                <input value={o.owner} onChange={(e) => set({ owner: e.target.value })} placeholder="current user" spellCheck={false} />
+              </>
+            )}
+
+            {d === "mssql" && (
+              <>
+                <label>Collation</label>
+                <input value={o.collation} list="mssql-collations" onChange={(e) => set({ collation: e.target.value })} placeholder="server default" spellCheck={false} />
+                <datalist id="mssql-collations">
+                  {collations.map((c) => (
+                    <option key={c.name} value={c.name} />
+                  ))}
+                </datalist>
+              </>
+            )}
+
+            {d === "oracle" && (
+              <>
+                <label>Password</label>
+                <input type="password" value={o.password} onChange={(e) => set({ password: e.target.value })} />
+              </>
+            )}
           </div>
 
-          <label>{d === "oracle" ? "Schema (user)" : "Name"}</label>
-          <input autoFocus value={o.name} onChange={(e) => set({ name: e.target.value })} spellCheck={false} />
-
-          {isMy && (
-            <>
-              <label>Character set</label>
-              <select value={o.charset} onChange={(e) => set({ charset: e.target.value, collation: "" })}>
-                <option value="">server default</option>
-                {(charsets.length ? charsets : ["utf8mb4"]).map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <label>Collation</label>
-              <select value={o.collation} onChange={(e) => set({ collation: e.target.value })}>
-                <option value="">default{o.charset ? ` for ${o.charset}` : ""}</option>
-                {collationChoices.map((c) => (
-                  <option key={c.name} value={c.name}>{c.name}{c.isDefault ? " (default)" : ""}</option>
-                ))}
-              </select>
-            </>
-          )}
-
-          {d === "postgres" && (
-            <>
-              <label>Encoding</label>
-              <select value={o.charset} onChange={(e) => set({ charset: e.target.value })}>
-                <option value="">server default</option>
-                {["UTF8", "LATIN1", "WIN1252", "SQL_ASCII"].map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <label>Owner</label>
-              <input value={o.owner} onChange={(e) => set({ owner: e.target.value })} placeholder="current user" spellCheck={false} />
-            </>
-          )}
-
-          {d === "mssql" && (
-            <>
-              <label>Collation</label>
-              <input value={o.collation} list="mssql-collations" onChange={(e) => set({ collation: e.target.value })} placeholder="server default" spellCheck={false} />
-              <datalist id="mssql-collations">
-                {collations.map((c) => (
-                  <option key={c.name} value={c.name} />
-                ))}
-              </datalist>
-            </>
-          )}
-
           {d === "oracle" && (
-            <>
-              <label>Password</label>
-              <input type="password" value={o.password} onChange={(e) => set({ password: e.target.value })} />
-            </>
+            <p className="hint">
+              In Oracle a schema is a user. This creates the user, lets it log in and create objects, and gives it space on the USERS tablespace. Your connection needs the CREATE USER privilege.
+            </p>
           )}
-        </div>
 
-        {d === "oracle" && (
-          <p className="hint">
-            In Oracle a schema is a user. This creates the user, lets it log in and create objects, and gives it space on the USERS tablespace. Your connection needs the CREATE USER privilege.
-          </p>
-        )}
+          {o.name.trim() && <pre className="sql-preview">{statements.map((s) => s.replace(/IDENTIFIED BY ".*"$/, 'IDENTIFIED BY "••••"')).join(";\n") + ";"}</pre>}
+          {error && <pre className="test-result fail">{error}</pre>}
 
-        {o.name.trim() && <pre className="sql-preview">{statements.map((s) => s.replace(/IDENTIFIED BY ".*"$/, 'IDENTIFIED BY "••••"')).join(";\n") + ";"}</pre>}
-        {error && <pre className="test-result fail">{error}</pre>}
-
-        <div className="modal-actions">
-          <div className="spacer" />
-          <button type="button" className="btn" onClick={onClose} disabled={running}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={invalid || running}>
-            {running ? "Creating…" : `Create ${label}`}
-          </button>
+          <div className="modal-actions">
+            <div className="spacer" />
+            <button type="button" className="btn" onClick={onClose} disabled={running}>Cancel</button>
+            <button type="submit" className="btn primary" disabled={invalid || running}>
+              {running ? "Creating…" : `Create ${label}`}
+            </button>
+          </div>
         </div>
       </form>
     </div>
@@ -283,48 +285,49 @@ export function DropDatabaseDialog({
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={running ? undefined : onClose}>
+    <div className="modal-backdrop">
       <form
         className="modal"
-        onMouseDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           if (confirmed) drop();
         }}
       >
-        <h2 className="danger-title">Drop {label} “{database}”</h2>
-        <p className="danger-box">
-          This permanently deletes the {label} <b>{database}</b> on <b>{conn.name}</b>
-          {d === "oracle" ? ", the user, and every table, view and other object it owns" : " and everything in it"}.
-          It cannot be undone. Make a dump first (right-click → Dump SQL file…) if you might need the data.
-        </p>
-        {system && <p className="hint error-text">“{database}” is a system {label}; EverySQL won’t drop it.</p>}
+        <DialogHead title={`Drop ${label} “${database}”`} onClose={onClose} disabled={running} danger />
+        <div className="modal-body">
+          <p className="danger-box">
+            This permanently deletes the {label} <b>{database}</b> on <b>{conn.name}</b>
+            {d === "oracle" ? ", the user, and every table, view and other object it owns" : " and everything in it"}.
+            It cannot be undone. Make a dump first (right-click → Dump SQL file…) if you might need the data.
+          </p>
+          {system && <p className="hint error-text">“{database}” is a system {label}; EverySQL won’t drop it.</p>}
 
-        {!system && (
-          <>
-            <label className="field-label">
-              Type <b>{database}</b> to confirm
-            </label>
-            <input className="full" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} />
-            {(d === "postgres" || d === "mssql") && (
-              <label className="check" style={{ marginTop: 12 }}>
-                <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-                {d === "postgres"
-                  ? "Disconnect other sessions using it (WITH FORCE, PostgreSQL 13+)"
-                  : "Disconnect other sessions using it (rolls back their open transactions)"}
+          {!system && (
+            <>
+              <label className="field-label">
+                Type <b>{database}</b> to confirm
               </label>
-            )}
-            <pre className="sql-preview">{statements.join(";\n") + ";"}</pre>
-          </>
-        )}
-        {error && <pre className="test-result fail">{error}</pre>}
+              <input className="full" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} />
+              {(d === "postgres" || d === "mssql") && (
+                <label className="check" style={{ marginTop: 12 }}>
+                  <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+                  {d === "postgres"
+                    ? "Disconnect other sessions using it (WITH FORCE, PostgreSQL 13+)"
+                    : "Disconnect other sessions using it (rolls back their open transactions)"}
+                </label>
+              )}
+              <pre className="sql-preview">{statements.join(";\n") + ";"}</pre>
+            </>
+          )}
+          {error && <pre className="test-result fail">{error}</pre>}
 
-        <div className="modal-actions">
-          <div className="spacer" />
-          <button type="button" className="btn" onClick={onClose} disabled={running}>Cancel</button>
-          <button type="submit" className="btn danger" disabled={!confirmed || running}>
-            {running ? "Dropping…" : `Drop ${label}`}
-          </button>
+          <div className="modal-actions">
+            <div className="spacer" />
+            <button type="button" className="btn" onClick={onClose} disabled={running}>Cancel</button>
+            <button type="submit" className="btn danger" disabled={!confirmed || running}>
+              {running ? "Dropping…" : `Drop ${label}`}
+            </button>
+          </div>
         </div>
       </form>
     </div>

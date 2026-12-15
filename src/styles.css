@@ -246,11 +246,21 @@ input[type="checkbox"] { height: auto; }
 /* ---------- modal ---------- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 500; }
 .modal {
-  width: 560px; max-width: calc(100vw - 32px); max-height: calc(100vh - 48px); overflow: auto;
-  background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); padding: 20px 22px;
+  width: 560px; max-width: calc(100vw - 32px); max-height: calc(100vh - 48px); overflow: hidden;
+  display: flex; flex-direction: column; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow);
 }
+/* Only this part scrolls, so the scrollbar stays below the title bar and inside the rounded corners. */
+.modal-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 18px 22px 20px; }
 .modal.wide { width: 680px; }
 .modal h2 { margin: 0 0 14px; font-size: 16px; }
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none;
+  padding: 8px 10px 8px 22px; border-bottom: 1px solid var(--border);
+}
+.modal-head h2 { margin: 0; font-size: 15px; line-height: 30px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-close { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.modal-close:hover:not(:disabled) { background: var(--border); color: var(--text); }
+.modal-close:disabled { opacity: 0.4; cursor: default; }
 .modal-actions { display: flex; gap: 8px; margin-top: 18px; }
 .driver-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 16px; }
 .driver-option {
@@ -501,7 +511,7 @@ input.full { width: 100%; }
 .menu-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; padding-right: 24px; }
 
 /* ---------- about ---------- */
-.modal.about { text-align: center; }
+.modal.about { display: block; overflow: auto; padding: 20px 22px; text-align: center; }
 .about h2 { margin: 6px 0 2px; }
 .about p { margin: 12px 0 0; }
 .about-logo { width: 56px; height: 56px; }
@@ -511,7 +521,7 @@ input.full { width: 100%; }
 /* ---------- settings / export ---------- */
 .modal.settings { width: 600px; }
 .settings-group { margin: 18px 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-.modal.settings h2 + .settings-group { margin-top: 4px; }
+.modal.settings .settings-group:first-child { margin-top: 4px; }
 .modal-actions .spacer { flex: 1; }
 .test-result.err { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); color: var(--danger); }
 .check-line { display: flex; align-items: center; gap: 8px; padding: 4px 0; }

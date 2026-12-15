@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type { ConnectionConfig, DbObject, FileSummary } from "../types";
 import { api, errorText, listDatabases, listObjects } from "../api";
 import { databaseLabel, driverInfo, hasSchemas } from "../dialect";
+import { DialogHead } from "./DialogHead";
 import { Cancelled, copyTable, dumpToFile, type Task } from "../transfer";
 
 // ---------------------------------------------------------------- shared progress view
@@ -66,12 +67,14 @@ function ProgressView({ r, doneText }: { r: ReturnType<typeof useTaskRunner>; do
   );
 }
 
-function Modal({ title, children, onClose, wide }: { title: string; children: React.ReactNode; onClose?: () => void; wide?: boolean }) {
+function Modal({ title, children, onClose, running, wide }: { title: string; children: React.ReactNode; onClose: () => void; running: boolean; wide?: boolean }) {
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <div className={"modal" + (wide ? " wide" : "")} onMouseDown={(e) => e.stopPropagation()}>
-        <h2>{title}</h2>
-        {children}
+    <div className="modal-backdrop">
+      <div className={"modal" + (wide ? " wide" : "")}>
+        <DialogHead title={title} onClose={onClose} disabled={running} />
+        <div className="modal-body">
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -130,7 +133,7 @@ export function ExecuteFileDialog({
   const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : null;
 
   return (
-    <Modal title="Execute SQL file" onClose={running ? undefined : onClose} wide>
+    <Modal title="Execute SQL file" onClose={onClose} running={running} wide>
       <div className="form">
         <label>Run on</label>
         <div><b>{target(conn, database)}</b> <span className="muted small">({driverInfo(conn.driver).label})</span></div>
@@ -231,7 +234,7 @@ export function DumpDialog({
   };
 
   return (
-    <Modal title="Dump SQL file" onClose={r.state === "running" ? undefined : onClose}>
+    <Modal title="Dump SQL file" onClose={onClose} running={r.state === "running"}>
       <div className="form">
         <label>Source</label>
         <div>
@@ -343,7 +346,7 @@ export function CopyTableDialog({
     });
 
   return (
-    <Modal title={`Copy table “${object.name}”`} onClose={r.state === "running" ? undefined : onClose}>
+    <Modal title={`Copy table “${object.name}”`} onClose={onClose} running={r.state === "running"}>
       <div className="form">
         <label>From</label>
         <div><b>{target(conn, database)}</b>{object.schema ? <span className="muted"> › {object.schema}</span> : null}</div>

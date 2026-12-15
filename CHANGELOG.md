@@ -4,6 +4,14 @@ Every push to `main` is released as the next patch version. Add a section for
 the next version (or under `## Unreleased`) with the change: the release takes
 its notes from the section matching its version, else from `Unreleased`.
 
+## 1.0.8 — 2026-12-15
+
+- Dialogs with something to fill in no longer close when you click outside
+  them; use Cancel or Close.
+- Every dialog has a title bar with an X button.
+- Connection dialog and Settings: X or Cancel ask before discarding anything
+  you changed.
+
 ## 1.0.7 — 2026-12-15
 
 - Fixed: maximizing the window could save the full-screen size as the normal

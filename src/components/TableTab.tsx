@@ -7,6 +7,7 @@ import { errorText, queryOne } from "../api";
 import * as D from "../dialect";
 import { DataGrid, DEFAULT_MARK } from "./DataGrid";
 import { CellEditor } from "./CellEditor";
+import { DialogHead } from "./DialogHead";
 import { useCommands } from "../commands";
 import { PAGE_SIZES, getSettings, useSettings } from "../settings";
 import { dateKindOf } from "./DatePicker";
@@ -763,45 +764,47 @@ function InsertRowDialog({
     setVals((v) => ({ ...v, [name]: { ...v[name], ...patch } }));
 
   return (
-    <div className="modal-backdrop" onMouseDown={onCancel}>
-      <div className="modal wide" onMouseDown={(e) => e.stopPropagation()}>
-        <h2>Add row</h2>
-        <div className="insert-grid">
-          {columns.map((c) => (
-            <div key={c.name} className="insert-row">
-              <label title={c.type}>
-                {c.name} {c.key === "PRI" && <span className="badge">PK</span>}
-                <div className="muted small">{c.type}{c.nullable === "NO" ? " · not null" : ""}{c.default ? ` · default ${c.default}` : ""}</div>
-              </label>
-              <input
-                value={vals[c.name].value}
-                placeholder={vals[c.name].mode === "null" ? "NULL" : vals[c.name].mode === "default" ? "(default)" : ""}
-                disabled={vals[c.name].mode === "null"}
-                onChange={(e) => set(c.name, { value: e.target.value, mode: "value" })}
-              />
-              <select value={vals[c.name].mode} onChange={(e) => set(c.name, { mode: e.target.value as "default" | "null" | "value" })}>
-                <option value="default">Default</option>
-                <option value="value">Value</option>
-                <option value="null">NULL</option>
-              </select>
-            </div>
-          ))}
-        </div>
-        <div className="modal-actions">
-          <div className="spacer" />
-          <button className="btn" onClick={onCancel}>Cancel</button>
-          <button
-            className="btn primary"
-            onClick={() =>
-              onInsert(
-                columns
-                  .filter((c) => vals[c.name].mode !== "default")
-                  .map((c) => ({ column: c.name, value: vals[c.name].mode === "null" ? null : vals[c.name].value })),
-              )
-            }
-          >
-            Insert
-          </button>
+    <div className="modal-backdrop">
+      <div className="modal wide">
+        <DialogHead title="Add row" onClose={onCancel} />
+        <div className="modal-body">
+          <div className="insert-grid">
+            {columns.map((c) => (
+              <div key={c.name} className="insert-row">
+                <label title={c.type}>
+                  {c.name} {c.key === "PRI" && <span className="badge">PK</span>}
+                  <div className="muted small">{c.type}{c.nullable === "NO" ? " · not null" : ""}{c.default ? ` · default ${c.default}` : ""}</div>
+                </label>
+                <input
+                  value={vals[c.name].value}
+                  placeholder={vals[c.name].mode === "null" ? "NULL" : vals[c.name].mode === "default" ? "(default)" : ""}
+                  disabled={vals[c.name].mode === "null"}
+                  onChange={(e) => set(c.name, { value: e.target.value, mode: "value" })}
+                />
+                <select value={vals[c.name].mode} onChange={(e) => set(c.name, { mode: e.target.value as "default" | "null" | "value" })}>
+                  <option value="default">Default</option>
+                  <option value="value">Value</option>
+                  <option value="null">NULL</option>
+                </select>
+              </div>
+            ))}
+          </div>
+          <div className="modal-actions">
+            <div className="spacer" />
+            <button className="btn" onClick={onCancel}>Cancel</button>
+            <button
+              className="btn primary"
+              onClick={() =>
+                onInsert(
+                  columns
+                    .filter((c) => vals[c.name].mode !== "default")
+                    .map((c) => ({ column: c.name, value: vals[c.name].mode === "null" ? null : vals[c.name].value })),
+                )
+              }
+            >
+              Insert
+            </button>
+          </div>
         </div>
       </div>
     </div>
