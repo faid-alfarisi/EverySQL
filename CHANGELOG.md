@@ -4,6 +4,13 @@ Every push to `main` is released as the next patch version. Add a section for
 the next version (or under `## Unreleased`) with the change: the release takes
 its notes from the section matching its version, else from `Unreleased`.
 
+## 1.0.7 — 2026-12-15
+
+- Fixed: maximizing the window could save the full-screen size as the normal
+  size, so un-maximizing after a restart still filled the screen. Only the
+  normal size and position are remembered now (plus whether it was
+  maximized); a file saved that way gets the default size back.
+
 ## 1.0.6 — 2026-12-14
 
 - Grid: an empty table shows one blank "(N/A)" row to type into, like

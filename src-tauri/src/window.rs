@@ -37,7 +37,10 @@ pub fn restore(window: &WebviewWindow) {
     let monitors = window.available_monitors().unwrap_or_default();
 
     let areas: Vec<Area> = monitors.iter().map(area).collect();
-    match saved.filter(|s| fits_on_screen(s, &areas)) {
+    // Older versions could save the maximized bounds as the normal ones: then
+    // un-maximizing would give a full-screen window, so use the default size.
+    let usable = |s: &WindowState| fits_on_screen(s, &areas) && !areas.iter().any(|a| fills_area(s.x, s.y, s.width, a));
+    match saved.filter(usable) {
         Some(s) => {
             let _ = window.set_size(PhysicalSize::new(s.width, s.height));
             let _ = window.set_position(PhysicalPosition::new(s.x, s.y));
@@ -53,6 +56,9 @@ pub fn restore(window: &WebviewWindow) {
                 let _ = window.set_size(PhysicalSize::new(s.width, s.height));
                 let _ = window.set_position(PhysicalPosition::new(s.x, s.y));
                 remember(window, s);
+                if saved.is_some_and(|s| s.maximized) {
+                    let _ = window.maximize();
+                }
             }
         }
     }
@@ -69,7 +75,14 @@ pub fn on_event(window: &tauri::Window, event: &WindowEvent) {
             let minimized = webview.is_minimized().unwrap_or(false);
             if !maximized && !minimized {
                 if let (Ok(pos), Ok(size)) = (webview.outer_position(), webview.inner_size()) {
-                    if size.width > 0 && size.height > 0 {
+                    // While maximizing, Windows reports the new bounds before the
+                    // window counts as maximized: never take a full-screen rect
+                    // as the normal size.
+                    let full = webview.current_monitor().ok().flatten().is_some_and(|m| {
+                        let outer = webview.outer_size().map(|o| o.width).unwrap_or(size.width);
+                        fills_area(pos.x, pos.y, outer, &area(&m))
+                    });
+                    if size.width > 0 && size.height > 0 && !full {
                         remember(&webview, WindowState { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized: false });
                     }
                 }
@@ -98,6 +111,14 @@ type Area = (i32, i32, u32, u32);
 fn area(m: &Monitor) -> Area {
     let a = m.work_area();
     (a.position.x, a.position.y, a.size.width, a.size.height)
+}
+
+/// True when a window at (x, y) this wide covers a monitor's whole work area
+/// from its top-left corner: how a maximized window looks (Windows puts it a
+/// few pixels outside the edges).
+fn fills_area(x: i32, y: i32, width: u32, &(ax, ay, aw, _): &Area) -> bool {
+    // 32px slack: the inner width leaves out the window borders.
+    x <= ax && y <= ay && x + width as i32 + 32 >= ax + aw as i32
 }
 
 /// True when the title bar area is on some screen, so the window can be
@@ -163,5 +184,18 @@ mod tests {
         assert!(!fits_on_screen(&WindowState { y: -200, ..ok }, &[LAPTOP]));
         // Nonsense sizes.
         assert!(!fits_on_screen(&WindowState { width: 0, ..ok }, &[LAPTOP]));
+    }
+
+    #[test]
+    fn maximized_bounds_are_recognised() {
+        // What a maximized 1080p window reports: just outside the work area.
+        assert!(fills_area(-11, -11, 1942, &LAPTOP));
+        assert!(fills_area(-11, -11, 1920, &LAPTOP)); // inner width, as older versions saved it
+        // A normal window, even a big one, is not.
+        assert!(!fills_area(100, 50, 1200, &LAPTOP));
+        assert!(!fills_area(0, 0, 1600, &LAPTOP));
+        // Maximized on the second monitor.
+        assert!(fills_area(1909, -11, 2582, &(1920, 0, 2560, 1400)));
+        assert!(!fills_area(1909, -11, 2582, &LAPTOP));
     }
 }
