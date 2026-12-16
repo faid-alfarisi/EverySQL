@@ -62,7 +62,7 @@ Passwords (database, SSH and HTTP) are **encrypted** in that file with AES-256-G
 
 If the program's folder isn't writable (e.g. installed under `Program Files`), EverySQL falls back to the per-user config folder.
 In that case passwords go to the OS keychain.
-The top-right corner of the window shows which file is in use.
+The top-right corner of a portable copy shows its folder. Hover over it to see which program file is running, or click it to open the folder.
 
 For a portable Windows build, run `build.bat portable` and take `release\EverySQL.exe`. It's a single file and only needs WebView2, which ships with Windows 10/11.
 

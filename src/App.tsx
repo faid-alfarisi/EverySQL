@@ -30,7 +30,7 @@ export default function App() {
   const [sidebarW, setSidebarW] = useState(() => getSettings().sidebarWidth);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [folders, setFolders] = useState<string[]>([]);
-  const [storeInfo, setStoreInfo] = useState<{ path: string; portableFolder: string | null } | null>(null);
+  const [storeInfo, setStoreInfo] = useState<{ path: string; portableFolder: string | null; program: string } | null>(null);
   const [tool, setTool] = useState<React.ReactNode>(null);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [about, setAbout] = useState<false | "about" | "check">(false);
@@ -339,8 +339,8 @@ export default function App() {
           <button
             type="button"
             className="muted small store-info"
-            title={`${storeInfo.path}\nClick to show it in its folder`}
-            onClick={() => api.showDataFile().catch((e) => setLoadError(errorText(e)))}
+            title={`${storeInfo.program}\nClick to show it in its folder`}
+            onClick={() => api.showProgram().catch((e) => setLoadError(errorText(e)))}
           >
             Portable · {storeInfo.portableFolder}
           </button>

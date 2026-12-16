@@ -95,6 +95,8 @@ pub struct StoreInfo {
     /// The folder a portable copy runs from, to tell several apart. Not set
     /// for an installed copy, even when its data sits next to the program.
     pub portable_folder: Option<String>,
+    /// The program file that is running, whatever it is called.
+    pub program: String,
 }
 
 pub struct ConfigStore {
@@ -145,6 +147,7 @@ impl ConfigStore {
             path: self.path.to_string_lossy().into_owned(),
             // A drive root (D:\) has no name of its own.
             portable_folder: folder.map(|d| d.file_name().unwrap_or(d.as_os_str()).to_string_lossy().into_owned()),
+            program: program_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
 
@@ -432,18 +435,22 @@ fn read_store(path: &Path) -> Option<Store> {
 /// The folder a portable install lives in: next to the exe on Windows, next
 /// to the `.app` bundle on macOS, next to the `.AppImage` file on Linux.
 fn portable_dir() -> Option<PathBuf> {
+    program_path()?.parent().map(Path::to_path_buf)
+}
+
+/// The program as the user sees it: the exe, the AppImage or the .app.
+fn program_path() -> Option<PathBuf> {
     if let Some(appimage) = std::env::var_os("APPIMAGE") {
-        return PathBuf::from(appimage).parent().map(Path::to_path_buf);
+        return Some(PathBuf::from(appimage));
     }
     let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.to_path_buf();
     if cfg!(target_os = "macos") {
         // .../EverySQL.app/Contents/MacOS/everysql
-        if let Some(app) = dir.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) {
-            return app.parent().map(Path::to_path_buf);
+        if let Some(app) = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) {
+            return Some(app.to_path_buf());
         }
     }
-    Some(dir)
+    Some(exe)
 }
 
 fn can_create(path: &Path) -> bool {

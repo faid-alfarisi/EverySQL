@@ -6,6 +6,11 @@ its notes from the section matching its version, else from `Unreleased`.
 
 ## 1.1.0 — 2026-12-16
 
+- Portable copies: hovering over the label at the top right shows the program
+  file you are running, and clicking it selects that file in its folder.
+
+## 1.0.9 — 2026-12-16
+
 - Only one EverySQL runs per data file: starting it again brings the open
   window forward, so two windows never show or save different versions of
   `EverySQL.json`. A portable copy in another folder has its own data and can

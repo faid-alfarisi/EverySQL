@@ -168,8 +168,8 @@ fn store_info(state: tauri::State<'_, AppState>) -> config::StoreInfo {
 }
 
 #[tauri::command]
-fn show_data_file(state: tauri::State<'_, AppState>) -> DbResult<()> {
-    update::show_in_folder(state.store.info().path.as_ref())
+fn show_program(state: tauri::State<'_, AppState>) -> DbResult<()> {
+    update::show_in_folder(state.store.info().program.as_ref())
 }
 
 #[tauri::command]
@@ -380,7 +380,7 @@ pub fn run() {
             write_text_file,
             append_text_file,
             store_info,
-            show_data_file,
+            show_program,
             install_kind,
             open_release_link,
             get_settings,

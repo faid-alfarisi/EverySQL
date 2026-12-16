@@ -62,7 +62,7 @@ pub fn show_in_folder(file: &std::path::Path) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let mut cmd = std::process::Command::new("explorer");
         // Explorer wants the quotes after "/select,", so no automatic quoting.
-        // Nothing was saved yet: just open the folder.
+        // The file is gone (moved or renamed): just open the folder.
         if file.exists() {
             cmd.raw_arg(format!("/select,\"{}\"", file.display()));
         } else {
